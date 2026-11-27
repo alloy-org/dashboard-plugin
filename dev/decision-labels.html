@@ -1,0 +1,243 @@
+<!doctype html>
+<!-- The decision labeling page the dev server serves at /decision-labels: pick the right answer to each captured
+     decision question, saved into the case file's labels for test/decisions-model-eval-live.test.js. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision labels</title>
+<style>
+  :root { color-scheme: light dark; --page-background: #f6f6f4; --card-background: #fff; --text-muted: #6b6b6b;
+    --border-color: #dedcd6; --accent-color: #2f6fdb; --accent-text: #fff; --model-chip: #ecebe6; --warning-color: #b26a00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --page-background: #17181a; --card-background: #222326; --text-muted: #9a9a9a; --border-color: #393a3e;
+      --accent-color: #5b8ff0; --model-chip: #303136; --warning-color: #e0a040; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--page-background); display: flex; height: 100vh; }
+  .case-sidebar { width: 300px; flex: none; overflow-y: auto; border-right: 1px solid var(--border-color); padding: 12px; }
+  .case-sidebar h1 { font-size: 16px; margin: 4px 0 4px; }
+  .sidebar-hint { color: var(--text-muted); font-size: 12px; margin: 0 0 12px; }
+  .case-link { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: none; color: inherit;
+    padding: 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+  .case-link:hover { background: var(--card-background); }
+  .case-link.case-link--selected { background: var(--card-background); border-color: var(--border-color); }
+  .case-link-name { font-weight: 600; display: block; }
+  .case-link-detail { color: var(--text-muted); font-size: 12px; }
+  .case-main { flex: 1; overflow-y: auto; padding: 16px 24px 80px; }
+  .case-toolbar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .case-toolbar h2 { font-size: 18px; margin: 0; }
+  .toolbar-option { color: var(--text-muted); display: flex; gap: 6px; align-items: center; }
+  .case-state { margin-bottom: 16px; }
+  .case-state pre { max-height: 360px; overflow: auto; background: var(--card-background); border: 1px solid var(--border-color);
+    padding: 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+  .question-card { background: var(--card-background); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  .question-card.question-card--labeled { border-left: 4px solid var(--accent-color); }
+  .question-heading { font-weight: 600; margin-bottom: 4px; display: flex; gap: 8px; align-items: baseline; }
+  .question-saved { color: var(--text-muted); font-weight: 400; font-size: 12px; }
+  .question-instructions { margin: 0 0 10px; white-space: pre-wrap; }
+  .option-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .option-list.option-list--rubric { flex-direction: column; align-items: stretch; }
+  .option-button { border: 1px solid var(--border-color); background: none; color: inherit; border-radius: 6px; padding: 6px 10px;
+    cursor: pointer; font: inherit; text-align: left; }
+  .option-button:hover { border-color: var(--accent-color); }
+  .option-button.option-button--picked { background: var(--accent-color); border-color: var(--accent-color); color: var(--accent-text); }
+  .option-description { color: var(--text-muted); font-size: 12px; margin-left: 6px; }
+  .option-button--picked .option-description { color: var(--accent-text); opacity: 0.85; }
+  .model-answers { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .model-chip { background: var(--model-chip); border-radius: 10px; padding: 2px 8px; }
+  .model-disagreement { color: var(--warning-color); }
+  .clear-button { border: none; background: none; color: var(--text-muted); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
+  .empty-message { color: var(--text-muted); }
+  .error-message { color: #c0392b; margin: 8px 0; }
+</style>
+</head>
+<body>
+<nav class="case-sidebar">
+  <h1>Decision labels</h1>
+  <p class="sidebar-hint">Captured with DECISIONS_CAPTURE=1. Each click saves to the case file. Keys 1–9 pick an option on the
+    question under the pointer.</p>
+  <div id="case-list"></div>
+</nav>
+<main class="case-main" id="case-main"><p class="empty-message">Loading…</p></main>
+<script>
+  const state = { cases: [], selectedFileName: null, showModelAnswers: false, hoveredQuestionName: null };
+
+  // Load the saved cases and show the one picked before, or the newest.
+  async function loadCases() {
+    const response = await fetch("/api/decision-cases");
+    const { cases } = await response.json();
+    state.cases = cases;
+    const remembered = new URLSearchParams(location.hash.slice(1)).get("case");
+    state.selectedFileName = cases.some(decisionCase => decisionCase.fileName === remembered) ? remembered : cases[0]?.fileName || null;
+    render();
+  }
+
+  // A case's short name: what its questions ask about, read from the file name the capture gave it, and the kind of
+  // question, since one subject (such as "task") is asked about with both ratings and choices.
+  function caseName(decisionCase) {
+    const parts = decisionCase.fileName.replace(/\.json$/, "").split("-");
+    const subject = parts.slice(6, -1).join("-") || "case";
+    const firstQuestion = Object.values(decisionCase.questions)[0];
+    const kind = { choice: "choice", predicate: "yes/no", score: "rating" }[firstQuestion?.type] || "rating";
+    return `${ subject } · ${ kind }`;
+  }
+
+  // The options a question offers, each { value, title, description }.
+  function questionOptions(question) {
+    if (question.type === "choice") {
+      return Object.entries(question.criteria || {}).map(([value, description]) => ({
+        description: description === value || String(description).startsWith(`${ value } `) ? "" : description, title: value, value }));
+    }
+    if (question.type === "predicate") return [{ description: "", title: "Yes", value: true }, { description: "", title: "No", value: false }];
+    return (question.criteria || []).map((criterion, index) => {
+      const description = String(criterion).replace(new RegExp(`^${ index + 1 }\\s*:?\\s*`), "");
+      return { description, title: String(index + 1), value: index + 1 };
+    });
+  }
+
+  // A model's settled answer as a label would read it: a score moves from the zero-based index to the 1-based level.
+  function modelAnswerText(question, value) {
+    if (value === null || value === undefined) return "—";
+    if (question.type === "choice") return String(value);
+    if (question.type === "predicate") return `${ Math.round(value * 100) }% yes`;
+    return (value + 1).toFixed(1);
+  }
+
+  function render() {
+    renderCaseList();
+    renderCase();
+  }
+
+  function renderCaseList() {
+    const list = document.getElementById("case-list");
+    list.replaceChildren(...state.cases.map(decisionCase => {
+      const questionCount = Object.keys(decisionCase.questions).length;
+      const labeledCount = Object.keys(decisionCase.labels || {}).length;
+      const button = document.createElement("button");
+      button.className = `case-link${ decisionCase.fileName === state.selectedFileName ? " case-link--selected" : "" }`;
+      button.innerHTML = `<span class="case-link-name"></span><span class="case-link-detail"></span>`;
+      button.querySelector(".case-link-name").textContent = caseName(decisionCase);
+      button.querySelector(".case-link-detail").textContent = `${ labeledCount }/${ questionCount } labeled · `
+        + new Date(decisionCase.capturedAt || 0).toLocaleString();
+      button.onclick = () => {
+        state.selectedFileName = decisionCase.fileName;
+        location.hash = `case=${ encodeURIComponent(decisionCase.fileName) }`;
+        render();
+      };
+      return button;
+    }));
+    if (!state.cases.length) list.innerHTML = `<p class="empty-message">No cases yet. Set DECISIONS_CAPTURE=1 in .env, restart
+      npm run dev, and use the dashboard.</p>`;
+  }
+
+  function renderCase() {
+    const main = document.getElementById("case-main");
+    const decisionCase = state.cases.find(candidate => candidate.fileName === state.selectedFileName);
+    if (!decisionCase) {
+      main.innerHTML = `<p class="empty-message">Pick a case.</p>`;
+      return;
+    }
+    const contenderLabels = Object.keys(decisionCase.modelAnswers || {});
+    main.innerHTML = `<div class="case-toolbar"><h2></h2>
+        <label class="toolbar-option"><input type="checkbox" id="model-toggle"> Show model answers
+          ${ contenderLabels.length ? "" : "(run the evaluation first)" }</label></div>
+      <details class="case-state"><summary>State sent with every question</summary><pre></pre></details>
+      <div id="error-slot"></div><div id="question-list"></div>`;
+    main.querySelector("h2").textContent = caseName(decisionCase);
+    main.querySelector(".case-state pre").textContent = JSON.stringify(decisionCase.state, null, 2);
+    const toggle = main.querySelector("#model-toggle");
+    toggle.checked = state.showModelAnswers;
+    toggle.disabled = !contenderLabels.length;
+    toggle.onchange = () => { state.showModelAnswers = toggle.checked; renderCase(); };
+    const questionList = main.querySelector("#question-list");
+    for (const [questionName, question] of Object.entries(decisionCase.questions)) {
+      questionList.append(questionCard(decisionCase, questionName, question, contenderLabels));
+    }
+  }
+
+  function questionCard(decisionCase, questionName, question, contenderLabels) {
+    const label = decisionCase.labels?.[questionName];
+    const card = document.createElement("section");
+    card.className = `question-card${ label === undefined ? "" : " question-card--labeled" }`;
+    card.onmouseenter = () => { state.hoveredQuestionName = questionName; };
+    const heading = document.createElement("div");
+    heading.className = "question-heading";
+    heading.textContent = questionName;
+    if (label !== undefined) {
+      const saved = document.createElement("span");
+      saved.className = "question-saved";
+      saved.textContent = "labeled";
+      const clear = document.createElement("button");
+      clear.className = "clear-button";
+      clear.textContent = "clear";
+      clear.onclick = () => saveLabel(decisionCase, questionName, null);
+      heading.append(saved, clear);
+    }
+    const instructions = document.createElement("p");
+    instructions.className = "question-instructions";
+    instructions.textContent = typeof question.instructions === "string" ? question.instructions : JSON.stringify(question.instructions, null, 2);
+    const options = document.createElement("div");
+    const optionList = questionOptions(question);
+    const isRubric = question.type === "score" || optionList.some(option => option.description.length > 40);
+    options.className = `option-list${ isRubric ? " option-list--rubric" : "" }`;
+    for (const option of optionList) {
+      const button = document.createElement("button");
+      button.className = `option-button${ String(label) === String(option.value) ? " option-button--picked" : "" }`;
+      button.textContent = option.title;
+      if (option.description) {
+        const description = document.createElement("span");
+        description.className = "option-description";
+        description.textContent = option.description;
+        button.append(description);
+      }
+      button.onclick = () => saveLabel(decisionCase, questionName, option.value);
+      options.append(button);
+    }
+    card.append(heading, instructions, options);
+    if (state.showModelAnswers && contenderLabels.length) {
+      const answers = contenderLabels.map(contenderLabel => modelAnswerText(question, decisionCase.modelAnswers[contenderLabel]?.[questionName]));
+      const modelAnswers = document.createElement("div");
+      modelAnswers.className = `model-answers${ new Set(answers.filter(answer => answer !== "—")).size > 1 ? " model-disagreement" : "" }`;
+      contenderLabels.forEach((contenderLabel, index) => {
+        const chip = document.createElement("span");
+        chip.className = "model-chip";
+        chip.textContent = `${ contenderLabel.split(":")[0] }: ${ answers[index] }`;
+        modelAnswers.append(chip);
+      });
+      card.append(modelAnswers);
+    }
+    return card;
+  }
+
+  // Save one label, then redraw with the case's labels as the server wrote them.
+  async function saveLabel(decisionCase, questionName, label) {
+    const response = await fetch("/api/decision-labels", { body: JSON.stringify({ fileName: decisionCase.fileName, label, questionName }),
+      headers: { "Content-Type": "application/json" }, method: "POST" });
+    const reply = await response.json();
+    const errorSlot = document.getElementById("error-slot");
+    if (!response.ok) {
+      errorSlot.innerHTML = `<p class="error-message"></p>`;
+      errorSlot.firstChild.textContent = reply.error;
+      return;
+    }
+    errorSlot.replaceChildren();
+    decisionCase.labels = reply.labels;
+    const scrollTop = document.getElementById("case-main").scrollTop;
+    render();
+    document.getElementById("case-main").scrollTop = scrollTop;
+  }
+
+  // Number keys pick the matching option of the question under the pointer.
+  document.addEventListener("keydown", event => {
+    if (!/^[1-9]$/.test(event.key) || event.target.tagName === "INPUT") return;
+    const decisionCase = state.cases.find(candidate => candidate.fileName === state.selectedFileName);
+    const question = decisionCase?.questions?.[state.hoveredQuestionName];
+    const option = question ? questionOptions(question)[Number(event.key) - 1] : null;
+    if (option) saveLabel(decisionCase, state.hoveredQuestionName, option.value);
+  });
+
+  loadCases();
+</script>
+</body>
+</html>

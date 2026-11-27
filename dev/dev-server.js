@@ -9,6 +9,8 @@ import { buildSentryLoaderScripts } from "../lib/util/sentry-loader.js";
 import { createScssPlugin } from "../scss-plugin.js";
 import { createAcceptanceBuildPlugin } from "./acceptance-build-plugin.js";
 import { createDevApp, DEFAULT_SETTINGS_PATH, readSettingsFile, writeSettingsFile } from "./dev-app.js";
+import { handleDecisionCaptureApi } from "./dev-decision-capture-api.js";
+import { handleDecisionLabelsApi } from "./dev-decision-labels-api.js";
 import { handleNoteDeleteApi } from "./dev-note-delete-api.js";
 import { handleTaskApi } from "./dev-task-api.js";
 import { handleDevThemeApi } from "./dev-theme-api.js";
@@ -488,6 +490,14 @@ async function main() {
     }
     if (requestPath === "/" || requestPath === "/index.html" || requestPath === "/calendar-suggestions") {
       if (handleDevShell(res)) return;
+    }
+
+    if (requestPath === "/decision-labels" || requestPath === "/api/decision-cases" || requestPath === "/api/decision-labels") {
+      if (handleDecisionLabelsApi(req, res)) return;
+    }
+
+    if (requestPath === "/api/decision-capture") {
+      if (handleDecisionCaptureApi(req, res)) return;
     }
 
     if (requestPath === "/api/theme-styles") {

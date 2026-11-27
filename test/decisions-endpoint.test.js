@@ -1,12 +1,14 @@
-// DecisionsEndpoint asks Jev, OpenAI's Decisions API, app.callDecisionModel, or the fast model through ordered routes,
+// DecisionsEndpoint asks Jev, OpenAI's Decisions API (directly or through Azure), Gemini's Decisions API,
+// app.callDecisionModel, or the fast model through ordered routes,
 // falls back when a route fails, keeps a failed Jev out of the routes for an hour, and returns every reply as one
 // DecisionsResponse; decisionsEndpointForApp chooses those routes from the user's keys and plugin LLM license.
 import { jest } from "@jest/globals";
 import { SETTING_KEYS } from "constants/settings";
 import { setPluginData } from "plugin-data";
-import { choiceQuestion, DECISIONS_PROVIDER_JEV, DECISIONS_PROVIDER_OPENAI, DecisionsEndpoint, decisionsRoute, forgetJevFailure,
+import { azureDecisionsUrl, azureKeyRoute, choiceQuestion, DECISIONS_PROVIDER_AZURE, DECISIONS_PROVIDER_GEMINI, DECISIONS_PROVIDER_JEV, DECISIONS_PROVIDER_OPENAI, DecisionsEndpoint, decisionsRoute, forgetJevFailure,
   JEV_FAILURE_COOLDOWN_MILLISECONDS, jevFailedRecently, jevKeyRoute, OPENAI_DECISIONS_ENDPOINT, OPENAI_DECISIONS_MODEL,
-  openAiDecisionsBody, openAiKeyRoute, recordJevFailure, scoreQuestion } from "providers/decisions-endpoint";
+  GEMINI_DECISIONS_ENDPOINT, GEMINI_DECISIONS_MODEL, geminiKeyRoute, openAiDecisionsBody, openAiKeyRoute, recordJevFailure,
+  scoreQuestion } from "providers/decisions-endpoint";
 import { decisionsEndpointForApp } from "providers/decisions-endpoint-for-app";
 import DecisionsResponse from "providers/decisions-response";
 
@@ -242,5 +244,66 @@ describe("decisionsEndpointForApp", () => {
     expect(response.providerEm).toBe("generative");
     expect(response.ratingFor("task_1")).toBe(9);
     expect(await decisionsEndpointForApp({}, { includeFastScore: false })).toBeNull();
+  });
+});
+
+describe("Azure and Gemini Decisions routes", () => {
+  const durationQuestion = choiceQuestion("How many minutes?", { 30: "30 minutes", 60: "60 minutes" });
+
+  it("sends Azure the OpenAI body with the deployment as its model and the key in an api-key header", async () => {
+    const fetchImplementation = jest.fn().mockResolvedValue(jsonResponse({ answers: [{ choice: "60", confidence: 0.7,
+      name: "duration_1", type: "choice" }], model: "gpt-6-luna", usage: { input_tokens: 40 } }));
+    const route = azureKeyRoute("azure-key", { deployment: "luna-deployment", endpoint: "https://acme.openai.azure.com/",
+      fetchImplementation });
+    const response = await new DecisionsEndpoint({ routes: [route] }).rankedResponses({ questions: { duration_1: durationQuestion },
+      state: { task: "Email Stripe" } });
+    const [url, request] = fetchImplementation.mock.calls[0];
+    expect(url).toBe("https://acme.openai.azure.com/openai/v1/decisions");
+    expect(request.headers["api-key"]).toBe("azure-key");
+    expect(request.headers.Authorization).toBeUndefined();
+    expect(JSON.parse(request.body)).toEqual(openAiDecisionsBody({ duration_1: durationQuestion }, { task: "Email Stripe" },
+      "luna-deployment"));
+    expect(response.providerEm).toBe(DECISIONS_PROVIDER_AZURE);
+    expect(response.answerFor("duration_1")).toEqual({ choice: "60", confidence: 0.7, type: "choice" });
+  });
+
+  it("accepts an Azure resource URL with or without the Decisions path", () => {
+    expect(azureDecisionsUrl("https://acme.openai.azure.com")).toBe("https://acme.openai.azure.com/openai/v1/decisions");
+    expect(azureDecisionsUrl("https://acme.openai.azure.com/openai/v1/")).toBe("https://acme.openai.azure.com/openai/v1/decisions");
+    expect(azureDecisionsUrl("https://acme.openai.azure.com/openai/v1/decisions")).toBe("https://acme.openai.azure.com/openai/v1/decisions");
+    expect(() => azureDecisionsUrl("")).toThrow("An Azure OpenAI endpoint is required");
+  });
+
+  it("sends Gemini name-keyed questions and reads its noul, choice, and score answers", async () => {
+    const fetchImplementation = jest.fn().mockResolvedValue(jsonResponse({ answers: {
+      damaged: { confidence: 0.97, noul: 0.03, type: "noul" },
+      duration_1: { choice: "60", confidence: 0.8, probabilities: { 30: 0.2, 60: 0.8 }, type: "choice" },
+      task_1: { confidence: 0.6, legend: { 0: "unrelated", 1: "directly advances the project" }, probabilities: { 1: 0.6, 0: 0.4 },
+        score: 0.6, type: "score" } }, usage: { total_input_tokens: 55, total_output_tokens: 0 } }));
+    const route = geminiKeyRoute("gemini-key", { fetchImplementation });
+    const response = await new DecisionsEndpoint({ routes: [route] }).rankedResponses({ questions: { ...SCORE_QUESTIONS,
+      damaged: { instructions: "Is it damaged?", type: "predicate" }, duration_1: durationQuestion }, state: "I was charged twice" });
+    const [url, request] = fetchImplementation.mock.calls[0];
+    expect(url).toBe(GEMINI_DECISIONS_ENDPOINT);
+    expect(request.headers["x-goog-api-key"]).toBe("gemini-key");
+    expect(JSON.parse(request.body)).toEqual({ input: "I was charged twice", model: GEMINI_DECISIONS_MODEL, questions: {
+      damaged: { instructions: "Is it damaged?", type: "noul" },
+      duration_1: { criteria: { 30: "30 minutes", 60: "60 minutes" }, instructions: "How many minutes?", type: "choice" },
+      task_1: { criteria: ["unrelated", "directly advances the project"], instructions: "How applicable is task_1?", type: "score" } } });
+    expect(response).toMatchObject({ model: GEMINI_DECISIONS_MODEL, providerEm: DECISIONS_PROVIDER_GEMINI,
+      usage: { inputTokens: 55, outputTokens: 0 } });
+    expect(response.answerFor("damaged")).toEqual({ probability: 0.03, type: "predicate" });
+    expect(response.answerFor("duration_1")).toEqual({ choice: "60", confidence: 0.8, type: "choice" });
+    expect(response.answerFor("task_1").probabilities).toEqual([0.4, 0.6]);
+    expect(response.ratingFor("task_1", { levelCount: 2 })).toBe(1.6);
+  });
+
+  it("names the status when Gemini rejects a request, and rejects a body with no answers", async () => {
+    const rejected = new DecisionsEndpoint({ routes: [geminiKeyRoute("gemini-key",
+      { fetchImplementation: jest.fn().mockResolvedValue(jsonResponse("bad key", 403)) })] });
+    await expect(rejected.rankedResponses({ questions: SCORE_QUESTIONS, state: "note" })).rejects.toThrow("Gemini Decisions answered 403: bad key");
+    const empty = new DecisionsEndpoint({ routes: [geminiKeyRoute("gemini-key",
+      { fetchImplementation: jest.fn().mockResolvedValue(jsonResponse({ answers: {} })) })] });
+    await expect(empty.rankedResponses({ questions: SCORE_QUESTIONS, state: "note" })).rejects.toThrow("Gemini Decisions response carried no answers");
   });
 });

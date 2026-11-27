@@ -5,6 +5,28 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-11-27 — Benchmark Jev, OpenAI, Azure, and Gemini decision models on the Dashboard's own requests
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/providers/decisions-endpoint.js` — New `azureKeyRoute` and `azureDecisionsUrl`, which send OpenAI's Decisions body to an Azure OpenAI deployment with an `api-key` header. New `geminiKeyRoute`, `geminiDecisionsBody`, and `namedAnswersFromGeminiAnswers` for Gemini's `/v1beta/decisions`: name-keyed questions, `noul` for a predicate, and a score's probabilities map read as a list. The OpenAI, Azure, and Gemini requests share `_postDecisionsRequest`. The new routes are not yet chosen by `decisionsEndpointForApp`.
+- `lib/providers/decisions-response.js` — Reads Gemini's `total_input_tokens` and `total_output_tokens`.
+- `lib/util/browser-dev-app.js` — `_startDecisionCapture` posts every decision request to the dev server when it reports capture is on.
+- `dev/dev-server.js` — Routes `/api/decision-capture`.
+- `.env.example` — Jev, Azure, and `DECISIONS_CAPTURE` variables.
+- `test/decisions-endpoint.test.js` — Azure and Gemini route translation, headers, and errors.
+**Files created:**
+- `dev/dev-decision-capture-api.js` — With `DECISIONS_CAPTURE=1`, saves each distinct `{ questions, state }` to the git-ignored `notes/decisions-model-eval/cases`, with empty `labels`.
+- `test/decisions-model-eval-live.test.js` — Gated by `DECISIONS_MODEL_EVAL=1`. It times each contender per request and per question, and estimates cost. It scores stability across rounds, agreement with the other contenders' leave-one-out consensus, accuracy against hand labels (ordinal step distance for numeric choices), and confidence when right and wrong. It writes a Markdown report and raw JSON with a side-by-side table for labeling.
+- `test/support/decisions-model-eval-scoring.js`, `test/decisions-model-eval-scoring.test.js` — The scoring helpers and their tests, plus a capture-writer test.
+- `test/fixtures/decisions-model-eval-cases.js` — An invented, labeled duration case.
+- `dev/dev-decision-labels-api.js`, `dev/decision-labels.html` — A labeling page at `/decision-labels`. It lists the captured cases and shows each question's instructions with its options (choice keys, 1-based rubric levels, or yes/no). A click saves a validated label into the case file. Answers from the latest report can be shown, hidden by default.
+- `test/support/decisions-model-eval-scoring.js` — `labelValue`/`labelValues` read a score label as a 1-based level and a predicate label as a boolean. The live eval uses them for accuracy and confidence, and shows settled scores on the 1-based scale.
+
+**Task:** Benchmark which decision endpoint (Jev, OpenAI, Google, Microsoft) answers the Dashboard's duration and rating requests fastest and best, using real captured payloads as fixtures, with hand labels plus cross-provider agreement for quality.
+
+---
+
 ## 2026-11-26 — Dashboard no longer shows "Dashboard Error" when its settings note can't be read offline
 
 **Model:** Claude Opus 5.5
