@@ -5,6 +5,19 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-11-26 — Dashboard no longer shows "Dashboard Error" when its settings note can't be read offline
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/dashboard-setting-note.js` — `parseSettingNoteContent` ignores non-string content. `load` uses the locale defaults without creating a note when `findNote` resolves an `{ embedCallFailed }` envelope. A note that isn't found is looked up again after `DashboardNoteWriter.refreshNotesList`, and is created only when the refreshed list still lacks it. When the list can't be refreshed, `save` looks the note up again and creates it if it's still missing. `_createSettingNote` returns null instead of a bogus UUID when `createNote` fails.
+- `lib/dashboard/dashboard.jsx` — A `DashboardSettingNote.load` failure is reported to Sentry (`source: "setting-note-load"`) and leaves the default time and week formats in place, rather than reaching the init `.catch` that replaces the dashboard with an error.
+**Files created:**
+- `test/dashboard-setting-note.test.js` — Unreadable content, failed lookup, and readable content.
+
+**Task:** On iPad the dashboard often showed only "Dashboard Error: e.split is not a function". When the host couldn't read the settings note (e.g. offline), the bridge resolved a failure envelope, and `content.split("\n")` threw inside the init handler. The dashboard should keep working without connectivity.
+
+---
+
 ## 2026-11-19 — "Generate ideas" challenges saturated projects to beat their strongest ideas
 
 **Model:** Claude Opus 5.5

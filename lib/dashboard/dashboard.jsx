@@ -542,10 +542,16 @@ export default function DashboardApp({ app, initPromise }) {
       dashboardSettingNoteRef.current = new DashboardSettingNote(app);
       const t1 = Date.now();
       logIfEnabled('[dashboard] loading DashboardSettingNote');
-      const { timeFormat: loadedTime, weekFormat: loadedWeek } = await dashboardSettingNoteRef.current.load();
-      logIfEnabled(`[dashboard] DashboardSettingNote loaded in ${ Date.now() - t1 }ms`);
-      if (loadedTime) setTimeFormat(loadedTime);
-      if (loadedWeek) setWeekFormat(loadedWeek);
+      // The settings note only holds display preferences (time and week format), so failing to read it - as when the
+      // host can't reach the note offline - leaves the defaults in place rather than replacing the dashboard with an error.
+      try {
+        const { timeFormat: loadedTime, weekFormat: loadedWeek } = await dashboardSettingNoteRef.current.load();
+        logIfEnabled(`[dashboard] DashboardSettingNote loaded in ${ Date.now() - t1 }ms`);
+        if (loadedTime) setTimeFormat(loadedTime);
+        if (loadedWeek) setWeekFormat(loadedWeek);
+      } catch (settingNoteError) {
+        captureDashboardException(settingNoteError, { action: "init", source: "setting-note-load" });
+      }
     }).catch(err => {
       clearTimeout(initWatchdogTimer);
       captureDashboardException(err, { action: "init", source: "init-promise-reject" });
