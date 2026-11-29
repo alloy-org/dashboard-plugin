@@ -5,6 +5,16 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-11-29 — Plan for splitting the Projects engine into a separate plugin
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `doc/plan-projects-plugin-split.md` — Research into the plugin API: there is no `app` method to install a plugin, `app.navigate` can open a plugin's install page, and `callPlugin`/`onPluginCall` behave the same way on web and mobile, with some caveats. Also covers the LLM license being per calling plugin, the decisions made, a file-by-file target layout for `~/src/projects-plugin` and the `ample-plugin-common` subrepo, the cross-plugin API surface, and migration phases 0–5.
+
+**Task:** Write up the research into splitting the Dashboard's presentation from the Projects, ideas, ratings and calendar-suggestion engine, to use as a recipe when the work begins.
+
+---
+
 ## 2026-11-26 — Dashboard no longer shows "Dashboard Error" when its settings note can't be read offline
 
 **Model:** Claude Opus 5.5
