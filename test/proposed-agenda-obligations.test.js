@@ -1,6 +1,6 @@
 // Tests that Proposed Agenda only takes the Agenda widget's obligations broadcast for the day it is planning.
 import { jest } from "@jest/globals";
-import { requestTodayObligations, TODAY_OBLIGATIONS_EVENT, TODAY_OBLIGATIONS_REQUEST_EVENT } from "dashboard/proposed-agenda/proposed-agenda-obligations";
+import { obligationsFromTasksAndEvents, requestTodayObligations, TODAY_OBLIGATIONS_EVENT, TODAY_OBLIGATIONS_REQUEST_EVENT } from "dashboard/proposed-agenda/proposed-agenda-obligations";
 
 const PLANNED_DAY = new Date(2026, 9, 5);
 const AGENDA_TODAY_KEY = "2026-10-04";
@@ -47,5 +47,24 @@ describe("requestTodayObligations", () => {
     const obligations = await requestTodayObligations(app, { currentDate: PLANNED_DAY, domainUuid: "domain-1" });
     expect(obligations.map(obligation => obligation.title)).toEqual(["Planned-day review"]);
     expect(obligations[0].startMinutes).toBe(14 * 60);
+  });
+
+  it("rejects rather than reporting an empty day when the planned day's tasks can't be read", async () => {
+    const app = buildPlannedDayApp();
+    app.getTaskDomainTasks = jest.fn(async () => ({ embedCallFailed: true, error: "Bridge not ready" }));
+
+    const request = requestTodayObligations(app, { currentDate: PLANNED_DAY, domainUuid: "domain-unreadable", timeoutMs: 0 });
+
+    await expect(request).rejects.toMatchObject({ code: "task_read_failed" });
+  });
+});
+
+describe("obligationsFromTasksAndEvents", () => {
+  it("treats a host error envelope in place of tasks or events as no obligations", () => {
+    const envelope = { embedCallFailed: true, error: "Bridge not ready" };
+
+    const obligations = obligationsFromTasksAndEvents(envelope, envelope, PLANNED_DAY);
+
+    expect(obligations).toEqual([]);
   });
 });

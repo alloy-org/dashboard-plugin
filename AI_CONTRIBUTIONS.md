@@ -5,6 +5,23 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-01 — Proposed Agenda no longer shows "(e||[]).filter is not a function" when tasks can't be read
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/util/all-notes-tasks.js` — `_readTasks` rejects when `getTaskDomainTasks` answers with something other than an array, such as the `{ embedCallFailed }` envelope the bridge resolves when a host call fails. The All Notes scan does the same for a `filterNotes` envelope. A rejected read isn't shared, so the next caller asks the host again, and callers' existing catch paths take over instead of filtering the envelope as a task list.
+  Every failed read rejects with `code: TASK_READ_FAILED_ERROR_CODE`.
+- `lib/dashboard/proposed-agenda/proposed-agenda-obligations.js` — `obligationsFromTasksAndEvents` treats non-array tasks or events as empty. `deriveTodayObligations` and `requestTodayObligations` now reject when the tasks can't be read, instead of reporting an empty day that suggestions could be placed over.
+- `lib/dashboard/proposed-agenda/proposed-agenda.jsx` — `_agendaErrorState` shows "Couldn't read your tasks from Amplenote." with a "Try again in a moment" link for a failed task read, and logs the host's message.
+- `lib/dashboard/proposed-agenda/proposed-agenda-message.jsx`, `lib/dashboard/styles/proposed-agenda.scss` — Optional `retryLinkText` renders the retry as an inline link in place of the button.
+- `test/all-notes-tasks.test.js`, `test/proposed-agenda-obligations.test.js` — Envelope and rejection cases.
+**Files created:**
+- `test/proposed-agenda-task-read-failure.test.js` — The widget shows the message and link, and clicking the link generates the agenda once tasks can be read.
+
+**Task:** When the Dashboard reopened after switching from another app, Proposed Agenda sometimes showed "(e||[]).filter is not a function". The task read resolved a failure envelope, `.catch(() => [])` never fired, and the envelope was shared with other widgets for 15 seconds. Proposed Agenda should not plan a day it couldn't read the tasks for, and should offer a retry in plain words.
+
+---
+
 ## 2026-11-29 — Plan for splitting the Projects engine into a separate plugin
 
 **Model:** Claude Opus 5.5

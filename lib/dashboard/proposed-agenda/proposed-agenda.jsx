@@ -27,6 +27,7 @@ import "dashboard/styles/dashboard-tippy.scss";
 import "dashboard/styles/proposed-agenda.scss";
 import tippy from "tippy.js";
 import { amplenoteMarkdownRender, attachFootnotePopups } from "util/amplenote-markdown-render";
+import { TASK_READ_FAILED_ERROR_CODE } from "util/all-notes-tasks";
 import { calendarEventDateFromValue } from "util/calendar-utility";
 import { dateFromDateInput, dateKeyFromDateInput, formatClockLabel } from "util/date-utility";
 import { snapDashboardAction } from "util/plausible";
@@ -41,6 +42,8 @@ const CALENDAR_EVENTS_WAIT_MILLISECONDS = 5000;
 // AMPLENOTE_LLM_FAILED_MESSAGE with a retry shows if it has one, matching how Goal Coach degrades.
 const NO_CONFIG_ERROR_CODES = new Set(["invalid_api_key", "llm_error", "no_provider_configured", "parse_error"]);
 const AMPLENOTE_LLM_FAILED_MESSAGE = "The AI model didn't return a schedule. Please try again in a moment.";
+const TASKS_UNAVAILABLE_MESSAGE = "Couldn't read your tasks from Amplenote.";
+const TASKS_UNAVAILABLE_RETRY_LINK_TEXT = "Try again in a moment";
 
 const NO_CONFIG_FEATURES = [
   { icon: "🗓️", label: "Auto-draft your day" },
@@ -57,6 +60,23 @@ const NO_CONFIG_FEATURES = [
 // @returns {string}
 function _modelName(providerEm) {
   return PROVIDER_DEFAULT_MODEL[providerEm] || providerEm || "default model";
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Turn a generation failure into the widget's error state. A failed task read, which is usually the host not
+//   being ready right after the app regains focus, gets a plain-language message with an inline retry link. The
+//   host's own message goes to the log; the bridge failure itself is already reported to Sentry by observeEmbedCall.
+// @param {Error|*} error - What generation rejected with.
+// @returns {object} { error, errorCode, noteUuid, retryLinkText }: retryLinkText is null when the default retry button
+//   should show.
+function _agendaErrorState(error) {
+  if (error?.code === TASK_READ_FAILED_ERROR_CODE) {
+    logIfEnabled("[proposed-agenda] tasks could not be read", error?.message);
+    return { error: TASKS_UNAVAILABLE_MESSAGE, errorCode: TASK_READ_FAILED_ERROR_CODE, noteUuid: null,
+      retryLinkText: TASKS_UNAVAILABLE_RETRY_LINK_TEXT };
+  }
+  return { error: error?.message || "Could not prepare the agenda. Please try again.", errorCode: "agenda_error",
+    noteUuid: error?.noteUuid || null, retryLinkText: null };
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -282,8 +302,7 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
       currentDate, dateRange, domainName: taskDomainName, domainUuid: taskDomainUUID, explicitDate: selectedDate,
       isCurrentGeneration: () => generation === generationRef.current, priorityKey,
       providerEm: modelProviderEm, rankingPreparer: rankingPreparerRef.current, refining, ...guardedSetters }).catch(error => {
-      guardedSetters.setError({ error: error?.message || "Could not prepare the agenda. Please try again.",
-        errorCode: "agenda_error", noteUuid: error?.noteUuid || null });
+      guardedSetters.setError(_agendaErrorState(error));
       guardedSetters.setProposed([]);
     });
   }, [app, calendarEventsKey, currentDate, dateRangeKey, modelProviderEm, priorityKey, providerApiKey, selectedDate,
@@ -429,7 +448,7 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
     }
     const message = isKeylessFailure ? AMPLENOTE_LLM_FAILED_MESSAGE : error.error;
     return <ProposedAgendaMessage app={ app } dateControl={ dateControl } message={ message } noteUuid={ error.noteUuid }
-      onRetry={ () => runGeneration() } />;
+      onRetry={ () => runGeneration() } retryLinkText={ error.retryLinkText } />;
   }
 
   // Hide elapsed proposals only on today; the midnight value also orders legacy rows without a day stamp.

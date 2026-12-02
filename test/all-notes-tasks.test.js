@@ -101,3 +101,23 @@ describe("shared task reads", () => {
     expect(app.getTaskDomainTasks).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("host error envelopes", () => {
+  it("rejects a getTaskDomainTasks error envelope and does not share it with the next caller", async () => {
+    const envelope = { embedCallFailed: true, error: "Bridge not ready" };
+    const app = { getTaskDomainTasks: jest.fn().mockResolvedValueOnce(envelope).mockResolvedValueOnce([{ uuid: "task-1" }]) };
+
+    await expect(fetchDomainOrAllNotesTasks(app, "domain-uuid")).rejects.toThrow("getTaskDomainTasks failed: Bridge not ready");
+    const retriedTasks = await fetchDomainOrAllNotesTasks(app, "domain-uuid");
+
+    expect(retriedTasks.map(task => task.uuid)).toEqual(["task-1"]);
+    expect(app.getTaskDomainTasks).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a filterNotes error envelope in the All Notes scan", async () => {
+    const app = { filterNotes: jest.fn(async () => ({ embedCallFailed: true, error: "offline" })), getNoteTasks: jest.fn() };
+
+    await expect(fetchDomainOrAllNotesTasks(app, null)).rejects.toThrow("filterNotes failed: offline");
+    expect(app.getNoteTasks).not.toHaveBeenCalled();
+  });
+});
