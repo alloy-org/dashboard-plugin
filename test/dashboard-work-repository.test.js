@@ -1,26 +1,56 @@
 // Exercise DashboardWorkRepository and DashboardWorkJob: versioned persistence in an archived queue note, coalescing
 // requests, stale-attempt rejection, checkpoints that survive an expired claim, retry and configuration states, holding
 // back a job two sessions in a row stopped during, the
-// records and notes a newer version wrote, and bounded retention of finished jobs.
+// records and notes a newer version wrote, bounded retention of finished jobs, and in-memory changes written to the
+// note in the background no more than once per write interval.
 import { jest } from "@jest/globals";
 import { workQueueNotesApp } from "./work-queue-test-notes";
 import DashboardWorkJob, { MAXIMUM_INPUT_CHARACTERS, WORK_JOB_SCHEMA_VERSION } from "dashboard/work-queue/dashboard-work-job";
 import { WORK_QUEUE_SCHEMA_VERSION, workQueueNotePayload } from "dashboard/work-queue/dashboard-work-note";
 import { CLAIM_LEASE_MILLISECONDS, MAXIMUM_JOB_ATTEMPTS } from "dashboard/work-queue/dashboard-work-policy";
 import { CallTimingMeter } from "util/call-timing-meter";
-import DashboardWorkRepository, { TERMINAL_RECORD_LIMIT, TERMINAL_RECORD_RETENTION_MILLISECONDS,
-  workQueueNoteName } from "dashboard/work-queue/dashboard-work-repository";
+import DashboardWorkRepository, { QUEUE_NOTE_WRITE_INTERVAL_MILLISECONDS, TERMINAL_RECORD_LIMIT,
+  TERMINAL_RECORD_RETENTION_MILLISECONDS, workQueueNoteName } from "dashboard/work-queue/dashboard-work-repository";
 
 const SCOPE = "domain-1:Q4 2026";
 
 // ----------------------------------------------------------------------------------------------
-// @desc A repository over a fresh notes app, with a clock the test moves.
-// @returns {object} { app, repository, setNow }.
+// @desc A repository over a fresh notes app, with a clock the test moves and background write timers the test fires.
+// @returns {object} An object with the following properties:
+//   - {object} app - From workQueueNotesApp
+//   - {CallTimingMeter} meter - Times the repository's note calls
+//   - {DashboardWorkRepository} repository - The repository under test
+//   - {function} runTimers - Fires every pending timer, returning the delays they were started with
+//   - {function} setNow - (epochMilliseconds) => void
 function repositoryHarness() {
   const app = workQueueNotesApp();
+  const meter = new CallTimingMeter();
   let now = 1_000_000;
-  const repository = new DashboardWorkRepository({ app, clock: () => now });
-  return { app, repository, setNow: value => { now = value; } };
+  let timers = [];
+  const setTimer = (callback, milliseconds) => {
+    timers.push({ callback, milliseconds });
+    return timers.length;
+  };
+  const clearTimer = handle => {
+    if (timers[handle - 1]) timers[handle - 1].callback = null;
+  };
+  const runTimers = () => {
+    const due = timers;
+    timers = [];
+    for (const timer of due) timer.callback?.();
+    return due.filter(timer => timer.callback).map(timer => timer.milliseconds);
+  };
+  const repository = new DashboardWorkRepository({ app, callTimingMeter: meter, clearTimer, clock: () => now, setTimer });
+  return { app, meter, repository, runTimers, setNow: value => { now = value; } };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc How many times the repository wrote the queue note.
+// @param {CallTimingMeter} meter - The repository's meter.
+// @returns {number} Write calls.
+function noteWrites(meter) {
+  const writeTimings = meter.snapshot().labels.filter(timing => timing.label === "queueNote.flush.write");
+  return writeTimings.reduce((total, timing) => total + timing.calls, 0);
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -40,6 +70,7 @@ describe("DashboardWorkRepository persistence", () => {
     const request = { desiredRevision: "r1", entityId: "project-1", input: { projectUuid: "project-1" }, key: "rank:project-1", type: "rank" };
     await expect(repository.saveJob(SCOPE, request)).resolves.toMatchObject({ runnable: true });
     await repository.saveJob(SCOPE, { ...request, desiredRevision: "r2" });
+    await repository.flush(SCOPE);
     const note = [...app.notes.values()][0];
     expect(note).toMatchObject({ archived: true, name: workQueueNoteName(SCOPE) });
     const payload = queuePayload(app);
@@ -51,25 +82,33 @@ describe("DashboardWorkRepository persistence", () => {
   });
 
   // ----------------------------------------------------------------------------------------------
-  // @desc Claims requested while an earlier change to the note is still running share one read and one write, and
-  //   each caller still receives its own job. A refused change rejects alone.
-  it("batches changes requested together into one write of the queue note", async () => {
-    const app = workQueueNotesApp();
-    const meter = new CallTimingMeter();
-    const repository = new DashboardWorkRepository({ app, callTimingMeter: meter, clock: () => 1_000_000 });
+  // @desc Transitions change memory at once and reach the note in one background write; later transitions wait for
+  //   the write interval after that write started, and flush writes at once regardless. A refused change rejects alone.
+  it("writes in-memory changes to the note at most once per write interval", async () => {
+    const { app, meter, repository, runTimers, setNow } = repositoryHarness();
     const projectKeys = ["rank:p1", "rank:p2", "rank:p3", "rank:p4"];
     await repository.saveJobs(SCOPE, projectKeys.map(key => ({ input: {}, key, type: "rank" })));
-    const firstClaim = repository.claim(SCOPE, projectKeys[0], { ownerId: "session", token: `session:${ projectKeys[0] }` });
-    const laterClaims = projectKeys.slice(1).map(key => repository.claim(SCOPE, key, { ownerId: "session", token: `session:${ key }` }));
-    const refused = repository.saveJob(SCOPE, { input: { run: () => {} }, key: "bad", type: "rank" });
-    const claimedJobs = await Promise.all([firstClaim, ...laterClaims]);
-    await expect(refused).rejects.toThrow("plain JSON");
+    const claimedJobs = await Promise.all(projectKeys.map(key => repository.claim(SCOPE, key, { ownerId: "session", token: `session:${ key }` })));
+    await expect(repository.saveJob(SCOPE, { input: { run: () => {} }, key: "bad", type: "rank" })).rejects.toThrow("plain JSON");
     expect(claimedJobs.map(job => job.key)).toEqual(projectKeys);
-    const writeTimings = meter.snapshot().labels.filter(timing => timing.label.endsWith(".write") && timing.label !== "queueNote.save.write");
-    const writeCount = writeTimings.reduce((total, timing) => total + timing.calls, 0);
-    expect(writeCount).toBe(1);
-    const runningRecords = queuePayload(app).jobs.filter(record => record.status === "running");
-    expect(runningRecords).toHaveLength(projectKeys.length);
+    expect(app.notes.size).toBe(0);
+    expect(repository.persistenceSnapshot(SCOPE)).toMatchObject({ unsavedJobs: projectKeys.length, writes: 0 });
+    expect(runTimers()).toEqual([0]);
+    await repository.flush(SCOPE);
+    expect(noteWrites(meter)).toBe(1);
+    expect(queuePayload(app).jobs.filter(record => record.status === "running")).toHaveLength(projectKeys.length);
+
+    setNow(1_000_500);
+    await repository.checkpoint(SCOPE, projectKeys[0], `session:${ projectKeys[0] }`, { batch: 1 });
+    await repository.checkpoint(SCOPE, projectKeys[1], `session:${ projectKeys[1] }`, { batch: 1 });
+    expect(runTimers()).toEqual([QUEUE_NOTE_WRITE_INTERVAL_MILLISECONDS - 500]);
+    await repository.flush(SCOPE);
+    expect(noteWrites(meter)).toBe(2);
+    expect(queuePayload(app).jobs.filter(record => record.cursor)).toHaveLength(2);
+
+    await repository.checkpoint(SCOPE, projectKeys[2], `session:${ projectKeys[2] }`, { batch: 1 });
+    await expect(repository.flush(SCOPE)).resolves.toMatchObject({ unsavedJobs: 0, writes: 3 });
+    expect(runTimers()).toEqual([]);
   });
 
   // ----------------------------------------------------------------------------------------------
@@ -201,6 +240,7 @@ describe("DashboardWorkRepository versions and retention", () => {
   it("preserves records it cannot read", async () => {
     const { app, repository } = repositoryHarness();
     await repository.saveJob(SCOPE, { key: "mine", type: "rank" });
+    await repository.flush(SCOPE);
     const payload = queuePayload(app);
     payload.schemaVersion = 1;
     payload.jobs.push({ futureField: true, key: "future", schemaVersion: WORK_JOB_SCHEMA_VERSION + 1, type: "rank" });
@@ -208,6 +248,7 @@ describe("DashboardWorkRepository versions and retention", () => {
     app.notes.get(uuid).content = `# Queue\n\n\`\`\`json\n${ JSON.stringify(payload) }\n\`\`\`\n`;
     await expect(repository.readAll(SCOPE)).resolves.toMatchObject({ unreadableRecords: 1 });
     await repository.saveJob(SCOPE, { key: "another", type: "rank" });
+    await repository.flush(SCOPE);
     const written = queuePayload(app);
     expect(written.jobs.map(job => job.key).sort()).toEqual(["another", "future", "mine"]);
     expect(written.jobs.find(job => job.key === "future")).toEqual({ futureField: true, key: "future", schemaVersion: WORK_JOB_SCHEMA_VERSION + 1, type: "rank" });
@@ -218,6 +259,7 @@ describe("DashboardWorkRepository versions and retention", () => {
   it("refuses to rewrite a note from a newer version", async () => {
     const { app, repository } = repositoryHarness();
     await repository.saveJob(SCOPE, { key: "mine", type: "rank" });
+    await repository.flush(SCOPE);
     const [uuid] = app.notes.keys();
     const newerContent = `# Queue\n\n\`\`\`json\n${ JSON.stringify({ jobs: [], schemaVersion: 99 }) }\n\`\`\`\n`;
     app.notes.get(uuid).content = newerContent;
@@ -237,9 +279,11 @@ describe("DashboardWorkRepository versions and retention", () => {
       await repository.complete(SCOPE, `job-${ index }`, `t${ index }`, { revision: "r" });
     }
     await repository.saveJob(SCOPE, { key: "open", type: "rank" });
+    await repository.flush(SCOPE);
     expect(queuePayload(app).jobs).toHaveLength(TERMINAL_RECORD_LIMIT + 1);
     setNow(1_000_000 + TERMINAL_RECORD_RETENTION_MILLISECONDS + 1000);
     await repository.saveJob(SCOPE, { key: "open", type: "rank", desiredRevision: "r2" });
+    await repository.flush(SCOPE);
     expect(queuePayload(app).jobs.map(job => job.key)).toEqual(["open"]);
   });
 });

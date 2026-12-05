@@ -46,9 +46,11 @@ export function DurableHistorySection({ history, now, sessionId }) {
 }
 
 // ------------------------------------------------------------------------------------------
-// @desc The jobs saved for the current scope, with a refresh button that re-reads the queue and history notes.
-// @param {object} props - { durable, loading, now, onRefresh, sessionId }: durable from useDashboardQueueHistory.
-export function SavedWorkSection({ durable, loading, now, onRefresh, sessionId }) {
+// @desc The jobs saved for the current scope, with a refresh button that re-reads the queue and history notes, and a
+//   save button that writes the in-memory queue to its note now, beside how many jobs have changed since it was saved.
+// @param {object} props - { durable, loading, now, onRefresh, onSaveNow, saveStatus, sessionId }: durable, onSaveNow
+//   (saveNow), and saveStatus from useDashboardQueueHistory.
+export function SavedWorkSection({ durable, loading, now, onRefresh, onSaveNow, saveStatus, sessionId }) {
   if (!durable) {
     return <section className="queue-inspector-section"><h4>Saved work</h4><p className="queue-inspector-empty">Reading…</p></section>;
   }
@@ -67,6 +69,8 @@ export function SavedWorkSection({ durable, loading, now, onRefresh, sessionId }
       <div className="queue-inspector-toolbar">
         <button type="button" onClick={onRefresh} disabled={loading}>{loading ? "Reading…" : "Refresh saved work"}</button>
         <span className="queue-inspector-status">Read {formattedAge(durable.readAt, now)}</span>
+        <button type="button" onClick={onSaveNow} disabled={loading}>Save queue to note now</button>
+        <span className="queue-inspector-status" role="status">{saveStatus || _persistenceText(durable.persistence, now)}</span>
       </div>
       {durable.error && <p className="queue-inspector-empty">Queue note unreadable: {durable.error}</p>}
       {durable.unreadableRecords > 0 && <p className="queue-inspector-empty">{durable.unreadableRecords} records were written by a newer
@@ -143,6 +147,19 @@ export function DictionaryTermSection({ now, terms }) {
       )}
     </section>
   );
+}
+
+// ------------------------------------------------------------------------------------------
+// @desc Describe how the in-memory queue stands against its note.
+// @param {object|null} persistence - From DashboardWorkRepository#persistenceSnapshot, or null.
+// @param {number} now - Epoch milliseconds.
+// @returns {string} Such as "2 jobs changed since the note was saved 5 s ago", or "" without a snapshot.
+function _persistenceText(persistence, now) {
+  if (!persistence) return "";
+  const savedText = persistence.lastWrittenAt ? `the note was saved ${ formattedAge(persistence.lastWrittenAt, now) }` : "this session last read the note";
+  const changesText = persistence.unsavedJobs ? `${ persistence.unsavedJobs } jobs changed since ${ savedText }` : `Note up to date; ${ savedText }`;
+  const failureText = persistence.lastFailure ? `; last save failed ${ formattedAge(persistence.lastFailure.at, now) }: ${ persistence.lastFailure.message }` : "";
+  return `${ changesText }${ failureText }`;
 }
 
 // ------------------------------------------------------------------------------------------

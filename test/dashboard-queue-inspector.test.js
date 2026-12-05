@@ -196,6 +196,7 @@ describe("DashboardQueueInspector", () => {
     const otherRepository = new DashboardWorkRepository({ app });
     await otherRepository.saveJob(scopeKey, { desiredRevision: "r1", key: "rankProjectTasks:project-9", type: "rankProjectTasks" });
     await otherRepository.claim(scopeKey, "rankProjectTasks:project-9", { ownerId: "other-session", token: "other-session:1" });
+    await otherRepository.flush(scopeKey);
     const history = new DashboardWorkDiagnosticsStore({ app, sessionId: "other-session" });
     history.recordOutcome(scopeKey, { jobKey: "ideas:project-9", jobType: "ideas", status: "completed" });
     await history.dispose();
@@ -209,6 +210,31 @@ describe("DashboardQueueInspector", () => {
     expect(container.textContent).toContain("ideas:project-9");
     expect(container.textContent).toContain("Scheduled widget mounting off; project maintenance on the queue");
     expect(readSpy).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    runtime.dispose();
+  });
+
+  // ----------------------------------------------------------------------------------------------
+  // @desc The save button writes a job held only in memory to the queue note at once, and reports it saved.
+  it("saves the in-memory queue to its note when asked", async () => {
+    const app = workQueueNotesApp();
+    const scopeKey = "domain-1:Q4 2026";
+    const repository = new DashboardWorkRepository({ app, clearTimer: () => {}, setTimer: () => 0 });
+    const runtime = createDashboardWorkRuntime({ handlers: workHandlerRegistry([]), repository });
+    runtime.scheduler.setScope(scopeKey);
+    await repository.saveJob(scopeKey, { desiredRevision: "r1", key: "rankProjectTasks:project-3", type: "rankProjectTasks" });
+    const { container, root } = render(createElement(DashboardQueueInspector, { work: { mountCoordinator: null, runtime } }));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(container.textContent).toContain("1 jobs changed since this session last read the note");
+    expect(app.notes.size).toBe(0);
+    const saveButton = [...container.querySelectorAll("button")].find(button => button.textContent === "Save queue to note now");
+    await act(async () => {
+      saveButton.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(app.notes.size).toBe(1);
+    expect(repository.persistenceSnapshot(scopeKey)).toMatchObject({ unsavedJobs: 0, writes: 1 });
+    expect(container.textContent).toContain("Saved to the queue note at");
     act(() => root.unmount());
     runtime.dispose();
   });

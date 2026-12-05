@@ -5,6 +5,20 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-04 — Dashboard Work Queue kept in memory, written to its note at most once every 3 seconds
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/work-queue/dashboard-work-repository.js` — Each scope's jobs are read from the "Dashboard Work Queue" note once and then changed in memory. Before, every claim, checkpoint, renewal, completion, and save was a read plus a write. Changes now reach the note through a throttled background write, no more than once per `QUEUE_NOTE_WRITE_INTERVAL_MILLISECONDS` (3 s), with doubling backoff after failures. Each write and each `readAll` reads the note fresh first and takes in other devices' changes to jobs this session hasn't changed. `claim` and `renew` also synchronize first (one shared read for concurrent callers), so a stale session still sees another session's takeover. New `flush`, `flushAll`, `dispose`, and `persistenceSnapshot` methods. Public methods return copies of jobs, not the live in-memory instances.
+- `lib/dashboard/work-queue/dashboard-work-runtime.js` — `dispose` writes the queue's unsaved changes once the durable runner's claim releases are in memory.
+- `lib/hooks/use-dashboard-work-queue.js` — Hiding the page writes the queue at once.
+- `lib/hooks/use-dashboard-queue-diagnostics.js`, `lib/dashboard/work-queue/dashboard-queue-durable-sections.jsx`, `lib/dashboard/work-queue/dashboard-queue-inspector.jsx` — The Queue inspector's Saved work section has a "Save queue to note now" button. Beside it is a status showing how many jobs have changed since the note was saved, and the latest save failure.
+- `test/dashboard-work-buckets.test.js`, `test/dashboard-work-repository.test.js`, `test/dashboard-work-note-migration.test.js`, `test/main-thread-instrumentation.test.js`, `test/dashboard-queue-inspector.test.js` — Tests now write through `flush` with inert timers. New tests cover the write throttle, merging remote changes on read, keeping this session's transition after a same-job conflict, and the save button.
+
+**Task:** The note sync indicator flashed several times a second while the Dashboard was open, because every job transition rewrote the "Dashboard Work Queue <domain>:<quarter>" note. Keep the queue in memory, write it at most once every 3 seconds, and let the user save it to the note on demand.
+
+---
+
 ## 2026-12-23 — Suggested Actions palette bands, best guesses, numbered pager
 
 **Model:** Claude Opus 5.5

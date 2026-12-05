@@ -16,13 +16,15 @@ async function verifyAnnotationPreservation() {
   app.notes.get(noteUuid).content = `${ preamble }\`\`\`json\n{\"jobs\":[],\"schemaVersion\":1,\"scopeKey\":\"${ scope }\"}\n\`\`\`\n${ definitions }`;
   const keys = Array.from({ length: 100 }, (unused, index) => `rank:project-${ index }`);
   const finalBucketKey = keys.find(key => workQueueBucketIndex(key) === 15);
-  const repository = new DashboardWorkRepository({ app, clock: () => 1000 });
+  const repository = new DashboardWorkRepository({ app, clearTimer: () => {}, clock: () => 1000, setTimer: () => 0 });
   await repository.saveJob(scope, { key: finalBucketKey, type: "rank" });
+  await repository.flush(scope);
   const migrated = app.noteContent(workQueueNoteName(scope));
   expect(migrated.startsWith(preamble)).toBe(true);
   expect(migrated).toContain(definitions);
   expect(migrated.indexOf("# Queue annotations")).toBeGreaterThan(migrated.indexOf("## Queue bucket 16"));
   await repository.claim(scope, finalBucketKey, { ownerId: "me", token: "me:1" });
+  await repository.flush(scope);
   const updated = app.noteContent(workQueueNoteName(scope));
   expect(updated).toContain(definitions);
   expect(workQueueNotePayload(updated).payload.jobs[0].attemptToken).toBe("me:1");

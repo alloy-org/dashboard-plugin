@@ -228,25 +228,29 @@ describe("MainThreadLagMonitor", () => {
 
 describe("main-thread instrumentation in the work queue", () => {
   // ----------------------------------------------------------------------------------------------
-  // @desc The repository times each queue note read and write under the job transition that caused it.
+  // @desc The repository counts each job transition as changed or unchanged, and times each queue note read under the
+  //   transition or flush that caused it and each write under the flush.
   it("labels the queue note's reads and writes by the job transition", async () => {
     const meter = new CallTimingMeter();
-    const repository = new DashboardWorkRepository({ app: workQueueNotesApp(), callTimingMeter: meter, clock: () => 1_000_000 });
+    const repository = new DashboardWorkRepository({ app: workQueueNotesApp(), callTimingMeter: meter, clearTimer: () => {},
+      clock: () => 1_000_000, setTimer: () => 0 });
     await repository.saveJob("scope", { desiredRevision: "r1", input: null, key: "rank:a", type: "rank" });
     await repository.claim("scope", "rank:a", { ownerId: "session", token: "session:1" });
     await repository.claim("scope", "rank:a", { ownerId: "session", token: "session:2" });
+    await repository.flush("scope");
     const labels = meter.snapshot().labels.map(timing => timing.label).sort();
-    expect(labels).toEqual(["queueNote.claim.read", "queueNote.claim.unchanged", "queueNote.claim.write", "queueNote.save.read",
-      "queueNote.save.write"]);
+    expect(labels).toEqual(["queueNote.claim.changed", "queueNote.claim.read", "queueNote.claim.unchanged", "queueNote.flush.read",
+      "queueNote.flush.write", "queueNote.load.read", "queueNote.save.changed"]);
   });
 
   // ----------------------------------------------------------------------------------------------
-  // @desc A young claim is confirmed by reading the queue note; one past half its lease is extended by a write, and a
-  //   replaced attempt is still refused.
+  // @desc A young claim is confirmed by reading the queue note; one past half its lease is extended, which changes the
+  //   job, and a replaced attempt is still refused.
   it("confirms a young claim without writing and extends an aging one", async () => {
     let now = 1_000_000;
     const meter = new CallTimingMeter();
-    const repository = new DashboardWorkRepository({ app: workQueueNotesApp(), callTimingMeter: meter, clock: () => now });
+    const repository = new DashboardWorkRepository({ app: workQueueNotesApp(), callTimingMeter: meter, clearTimer: () => {},
+      clock: () => now, setTimer: () => 0 });
     await repository.saveJob("scope", { desiredRevision: "r1", input: null, key: "rank:a", type: "rank" });
     await repository.claim("scope", "rank:a", { ownerId: "session", token: "session:1" });
     now += 1_000;
@@ -256,7 +260,7 @@ describe("main-thread instrumentation in the work queue", () => {
     expect(await repository.renew("scope", "rank:a", "session:1")).toMatchObject({ claimExpiresAt: now + CLAIM_LEASE_MILLISECONDS });
     const timings = meter.snapshot().labels;
     expect(timings.find(timing => timing.label === "queueNote.renew.unchanged")).toMatchObject({ calls: 2 });
-    expect(timings.find(timing => timing.label === "queueNote.renew.write")).toMatchObject({ calls: 1 });
+    expect(timings.find(timing => timing.label === "queueNote.renew.changed")).toMatchObject({ calls: 1 });
   });
 
   // ----------------------------------------------------------------------------------------------
