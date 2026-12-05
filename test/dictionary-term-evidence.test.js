@@ -7,7 +7,6 @@
 import { jest } from "@jest/globals";
 import { createCollectTermEvidenceHandler } from "dashboard/work-queue/jobs/collect-term-evidence";
 import { termEvidenceRequest } from "dashboard/work-queue/jobs/project-job-requests";
-import DashboardNoteWriter from "dashboard/work-queue/dashboard-note-writer";
 import { collectTermEvidence, EVIDENCE_OUTCOMES, MAXIMUM_EVIDENCE_NOTE_CHARACTERS, MAXIMUM_EVIDENCE_NOTES_READ, MAXIMUM_PASSAGE_CHARACTERS,
   termPassagesFromContent } from "plan-wizard/stack-rank/dictionary-term-evidence";
 import { MAXIMUM_STORED_PASSAGE_CHARACTERS, savedTermEvidence, storedTermEvidence,
@@ -163,11 +162,10 @@ describe("dictionary term evidence", () => {
   // @desc Once passages outgrow the note's budget, the oldest record gives its passages up and keeps its sources.
   it("drops the oldest records' passages when the note outgrows its budget", async () => {
     const app = notebookApp([]);
-    const noteWriter = new DashboardNoteWriter();
     const third = Math.floor(MAXIMUM_STORED_PASSAGE_CHARACTERS / 2.5);
-    await savedTermEvidence(app, { evidence: evidenceRecord("Alpha", "2026-09-01T00:00:00.000Z", third), noteWriter, year: YEAR });
-    await savedTermEvidence(app, { evidence: evidenceRecord("Beta", "2026-09-02T00:00:00.000Z", third), noteWriter, year: YEAR });
-    const saved = await savedTermEvidence(app, { evidence: evidenceRecord("Gamma", "2026-09-03T00:00:00.000Z", third), noteWriter,
+    await savedTermEvidence(app, { evidence: evidenceRecord("Alpha", "2026-09-01T00:00:00.000Z", third), year: YEAR });
+    await savedTermEvidence(app, { evidence: evidenceRecord("Beta", "2026-09-02T00:00:00.000Z", third), year: YEAR });
+    const saved = await savedTermEvidence(app, { evidence: evidenceRecord("Gamma", "2026-09-03T00:00:00.000Z", third),
       year: YEAR });
     expect(saved.passages).toHaveLength(1);
     const stored = await storedTermEvidence(app, { year: YEAR });
@@ -180,10 +178,9 @@ describe("dictionary term evidence", () => {
   //   whole, and a note written before that escaping is still read up to its last fence.
   it("keeps a passage quoting a fenced block readable", async () => {
     const app = notebookApp([]);
-    const noteWriter = new DashboardNoteWriter();
     const fencedPassage = "# Layout\nThe widget config:\n```\n{ columns: 3 }\n```";
     const record = { ...evidenceRecord("Widget", "2026-09-01T00:00:00.000Z", 1), passages: [{ noteUuid: "source", text: fencedPassage }] };
-    await savedTermEvidence(app, { evidence: record, noteWriter, year: YEAR });
+    await savedTermEvidence(app, { evidence: record, year: YEAR });
     const name = termEvidenceNoteName(YEAR);
     expect(app.noteContent(name).split("```")).toHaveLength(3);
     expect((await storedTermEvidence(app, { year: YEAR })).widget.passages[0].text).toBe(fencedPassage);
@@ -198,19 +195,18 @@ describe("dictionary term evidence", () => {
   //   naming a newer schema is refused and left untouched.
   it("rebuilds an evidence note whose JSON cannot be parsed, unless a newer version wrote it", async () => {
     const app = notebookApp([]);
-    const noteWriter = new DashboardNoteWriter();
-    await savedTermEvidence(app, { evidence: evidenceRecord("Alpha", "2026-09-01T00:00:00.000Z", 10), noteWriter, year: YEAR });
+    await savedTermEvidence(app, { evidence: evidenceRecord("Alpha", "2026-09-01T00:00:00.000Z", 10), year: YEAR });
     const name = termEvidenceNoteName(YEAR);
     const { uuid } = await app.findNote({ name });
     await app.replaceNoteContent({ uuid }, '# Evidence\n\n```json\n{"schemaVersion":1,"terms":{"alpha":{"passages":[{"text":"cut\n```\n');
     expect(await storedTermEvidence(app, { year: YEAR })).toEqual({});
-    await savedTermEvidence(app, { evidence: evidenceRecord("Beta", "2026-09-02T00:00:00.000Z", 10), noteWriter, year: YEAR });
+    await savedTermEvidence(app, { evidence: evidenceRecord("Beta", "2026-09-02T00:00:00.000Z", 10), year: YEAR });
     expect(Object.keys(await storedTermEvidence(app, { year: YEAR }))).toEqual(["beta"]);
     expect((await app.findNote({ name })).uuid).toBe(uuid);
     const newerContent = '# Evidence\n\n```json\n{"schemaVersion":9,"terms":{"alpha":{"passages":[{"text":"cut\n```\n';
     await app.replaceNoteContent({ uuid }, newerContent);
     await expect(storedTermEvidence(app, { year: YEAR })).rejects.toThrow("unreadable JSON");
-    await expect(savedTermEvidence(app, { evidence: evidenceRecord("Gamma", "2026-09-03T00:00:00.000Z", 10), noteWriter,
+    await expect(savedTermEvidence(app, { evidence: evidenceRecord("Gamma", "2026-09-03T00:00:00.000Z", 10),
       year: YEAR })).rejects.toThrow("unreadable JSON");
     expect(app.noteContent(name)).toBe(newerContent);
   });

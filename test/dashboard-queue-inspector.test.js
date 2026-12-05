@@ -227,14 +227,14 @@ describe("DashboardQueueInspector", () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(container.textContent).toContain("1 jobs changed since this session last read the note");
     expect(app.notes.size).toBe(0);
-    const saveButton = [...container.querySelectorAll("button")].find(button => button.textContent === "Save queue to note now");
+    const saveButton = [...container.querySelectorAll("button")].find(button => button.textContent === "Save queue and data notes now");
     await act(async () => {
       saveButton.click();
       await new Promise(resolve => setTimeout(resolve, 0));
     });
     expect(app.notes.size).toBe(1);
     expect(repository.persistenceSnapshot(scopeKey)).toMatchObject({ unsavedJobs: 0, writes: 1 });
-    expect(container.textContent).toContain("Saved to the queue note at");
+    expect(container.textContent).toContain("Saved to the queue and data notes at");
     act(() => root.unmount());
     runtime.dispose();
   });

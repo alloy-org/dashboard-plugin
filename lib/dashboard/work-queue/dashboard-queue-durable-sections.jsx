@@ -69,8 +69,9 @@ export function SavedWorkSection({ durable, loading, now, onRefresh, onSaveNow, 
       <div className="queue-inspector-toolbar">
         <button type="button" onClick={onRefresh} disabled={loading}>{loading ? "Reading…" : "Refresh saved work"}</button>
         <span className="queue-inspector-status">Read {formattedAge(durable.readAt, now)}</span>
-        <button type="button" onClick={onSaveNow} disabled={loading}>Save queue to note now</button>
+        <button type="button" onClick={onSaveNow} disabled={loading}>Save queue and data notes now</button>
         <span className="queue-inspector-status" role="status">{saveStatus || _persistenceText(durable.persistence, now)}</span>
+        {durable.dataNotes && <span className="queue-inspector-status">{_dataNotesText(durable.dataNotes, now)}</span>}
       </div>
       {durable.error && <p className="queue-inspector-empty">Queue note unreadable: {durable.error}</p>}
       {durable.unreadableRecords > 0 && <p className="queue-inspector-empty">{durable.unreadableRecords} records were written by a newer
@@ -160,6 +161,19 @@ function _persistenceText(persistence, now) {
   const changesText = persistence.unsavedJobs ? `${ persistence.unsavedJobs } jobs changed since ${ savedText }` : `Note up to date; ${ savedText }`;
   const failureText = persistence.lastFailure ? `; last save failed ${ formattedAge(persistence.lastFailure.at, now) }: ${ persistence.lastFailure.message }` : "";
   return `${ changesText }${ failureText }`;
+}
+
+// ------------------------------------------------------------------------------------------
+// @desc Describe the data note changes waiting to be written, such as project results and ledger entries.
+// @param {object} dataNotes - From BufferedNoteStore#snapshot.
+// @param {number} now - Epoch milliseconds.
+// @returns {string} Such as "Data notes: 3 changes to 2 notes waiting; last written 4 s ago".
+function _dataNotesText(dataNotes, now) {
+  const waitingText = dataNotes.pendingChanges
+    ? `${ dataNotes.pendingChanges } changes to ${ dataNotes.notes.length } notes waiting` : "nothing waiting";
+  const writtenText = dataNotes.lastWrittenAt ? `; last written ${ formattedAge(dataNotes.lastWrittenAt, now) }` : "";
+  const failureText = dataNotes.lastFailure ? `; last write failed ${ formattedAge(dataNotes.lastFailure.at, now) }: ${ dataNotes.lastFailure.message }` : "";
+  return `Data notes: ${ waitingText }${ writtenText }${ failureText }`;
 }
 
 // ------------------------------------------------------------------------------------------

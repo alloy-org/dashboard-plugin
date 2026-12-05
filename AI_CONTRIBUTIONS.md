@@ -5,6 +5,26 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-05 — Dashboard data notes written in batches while background work processes projects
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/work-queue/buffered-note-store.js` — `BufferedNoteStore`, one per app interface. Each change is a pure, replayable function of a note's state. By default it is written at once, as before. While an owner holds `deferWrites()`, a change is applied to a fresh read of the note, its result is returned at once, and the change is kept. Each note is then written at most once per `BUFFERED_NOTE_WRITE_INTERVAL_MILLISECONDS` (10 s), with doubling backoff after failures. A write reads the note fresh, replays every kept change, and saves the difference. `pendingState` lets readers see kept changes. Also `flush`, `flushAll`, and `snapshot`.
+- `test/buffered-note-store.test.js` — Tests for writing at once by default, batching, the write interval, replaying onto another writer's changes, failure retry, and batching of project results and ledger entries.
+
+**Files modified:**
+- `lib/dashboard/project-tasks/project-task-store.js`, `lib/dashboard/quarter-project-repository.js` — `applyResult` goes through the store with `projectTaskStoreAdapter`. A batch writes one section per changed project, and an unchanged result writes nothing. `readCollectedProjectTasks` includes kept results. `decideIdeas` counts each project's changes in its own variable, so replays don't double-count.
+- `lib/dashboard/projects/completed-task-project-ledger.js`, `lib/dashboard/work-queue/jobs/completed-task-job-steps.js` (and the callers in the classification, potential and backfill code) — Ledger entries go through `completedTaskLedgerAdapter` / `ledgerEntriesChange`, which writes one section per changed day. `readCompletedTaskLedger` includes kept entries.
+- `lib/plan-wizard/stack-rank/dictionary-term-evidence-store.js` — Evidence saves and refinement records go through the store. `storedTermEvidence` includes kept saves.
+- `lib/plan-wizard/stack-rank/user-terms-dictionary.js`, `dictionary-term-refinement.js`, `build-project-task-context.js`, `lib/dashboard/work-queue/jobs/discover-task-terms.js` — Plugin changes to the dictionary go through the new `changedUserTermsDictionary`. `readUserTermsDictionary` and `openUserTermsDictionary` include kept changes.
+- `lib/hooks/use-dashboard-work-queue.js` — With durable work on, the Dashboard defers data note writes. Hiding the page writes them at once, and disposing the runtime writes them and stops deferring.
+- `lib/hooks/use-dashboard-queue-diagnostics.js`, `lib/dashboard/work-queue/dashboard-queue-durable-sections.jsx` — The Queue inspector button, now "Save queue and data notes now", also writes kept data note changes. A status shows how many changes are waiting.
+- `test/dictionary-term-evidence.test.js`, `test/dashboard-queue-inspector.test.js` — Updated for the new parameter and button text.
+
+**Task:** Notes besides the queue still synced constantly, such as the project task store, the completed task ledger, and the terms dictionary and its evidence. Batch the writes that background work makes to data notes while it processes projects one at a time.
+
+---
+
 ## 2026-12-04 — Dashboard Work Queue kept in memory, written to its note at most once every 3 seconds
 
 **Model:** Claude Opus 5.5
