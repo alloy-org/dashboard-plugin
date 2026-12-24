@@ -8,6 +8,8 @@ import { PREDICTED_INTEREST, predictedInterestEmFromSuggestion, predictedInteres
 import { componentsWithSuggestedActions, rowStartIndexesFromComponents } from "dashboard/suggested-actions/suggested-actions-placement";
 import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent,
   openTaskCountFromContent } from "dashboard/suggested-actions/suggested-actions-service";
+import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
+  RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
 import { SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
 import { lineageFromTag, tagCatalogFromNoteHandles } from "dashboard/suggested-actions/tag-catalog";
 import { hierarchyAdjustedRatings, recommendedTagsFromRatings, tagFitRatingFromResponse,
@@ -91,8 +93,24 @@ describe("tag-fit rating", () => {
   it("offers the best tag plus up to three more rated 90 or above, never a parent beside its child", () => {
     const recommendations = recommendedTagsFromRatings([{ rating: 97, tag: "work" }, { rating: 96, tag: "work/acme" },
       { rating: 93, tag: "health" }, { rating: 91, tag: "reading" }, { rating: 90, tag: "travel" }, { rating: 85, tag: "home" }]);
-    expect(recommendations).toEqual([{ rating: 96, tag: "work/acme" }, { rating: 93, tag: "health" },
-      { rating: 91, tag: "reading" }, { rating: 90, tag: "travel" }]);
+    expect(recommendations).toEqual([{ modelRating: 96, rating: 96, tag: "work/acme" }, { modelRating: 93, rating: 93, tag: "health" },
+      { modelRating: 91, rating: 91, tag: "reading" }, { modelRating: 90, rating: 90, tag: "travel" }]);
+  });
+
+  it("keeps the model's own rating beside the adjusted one, and marks a tag that does not exist yet", () => {
+    const recommendations = recommendedTagsFromRatings([{ rating: 80, tag: "music" }, { rating: 85, tag: "music/jazz" },
+      { isNewTag: true, rating: 92, tag: "recipes" }]);
+    expect(recommendations).toEqual([{ isNewTag: true, modelRating: 92, rating: 92, tag: "recipes" }]);
+    const parentOnly = recommendedTagsFromRatings([{ rating: 80, tag: "music" }, { rating: 85, tag: "music/jazz" }]);
+    expect(hierarchyAdjustedRatings([{ rating: 80, tag: "music" }, { rating: 85, tag: "music/jazz" }])[0].adjustedRating).toBe(78);
+    expect(parentOnly[0]).toEqual({ modelRating: 85, rating: 85, tag: "music/jazz" });
+  });
+
+  it("describes a recommended tag the user does not have yet instead of listing its notes", () => {
+    const catalogTags = [{ description: "Recipes for foodies.", exampleNoteNames: [], isNewTag: true, noteCount: 0, text: "recipes" }];
+    const [request] = tagFitRequests({ catalogTags, note: { excerpt: "", name: "Soup", tags: [] } });
+    expect(request.questions.tag_0.instructions).toContain("Recipes for foodies.");
+    expect(request.questions.tag_0.instructions).not.toContain("recently updated");
   });
 
   it("offers nothing when the best tag rates below 50", () => {
@@ -115,6 +133,26 @@ describe("tag-fit rating", () => {
     const askedTags = requests.flatMap(request => [...request.tagsByQuestionName.values()]);
     expect(askedTags).toEqual(["work/acme/launch", "home", "health"]);
     expect(requests).toHaveLength(2);
+  });
+});
+
+describe("generally recommended tags", () => {
+  it("adds each recommended tag the catalog lacks under its name, an alternate name, or as an ancestor", () => {
+    const catalogTags = ["biz", "me/journal", "recipes"].map(text => ({ exampleNoteNames: [], noteCount: 1, text }));
+    const ratedTags = catalogTagsWithRecommendedTags(catalogTags);
+    const addedTags = ratedTags.filter(entry => entry.isNewTag).map(entry => entry.text);
+    expect(ratedTags.slice(0, 3)).toEqual(catalogTags);
+    expect(addedTags).not.toEqual(expect.arrayContaining(["business"]));
+    expect(addedTags).not.toContain("me");
+    expect(addedTags).not.toContain("recipes");
+    expect(addedTags).not.toContain("daily-jots");
+    expect(addedTags).toHaveLength(GENERALLY_RECOMMENDED_TAGS.length - 3);
+  });
+
+  it("adds none once the catalog holds enough tags of the user's own", () => {
+    const catalogTags = Array.from({ length: RECOMMENDED_TAGS_CATALOG_LIMIT }, (_unused, index) => ({ exampleNoteNames: [],
+      noteCount: 1, text: `tag-${ index }` }));
+    expect(catalogTagsWithRecommendedTags(catalogTags)).toBe(catalogTags);
   });
 });
 
@@ -203,7 +241,7 @@ describe("loading and applying suggestions", () => {
     });
     const loaded = await loadTagSuggestions(app, { candidateFinder, catalogReader, endpointFactory: async () => endpoint, now: NOW });
     expect(loaded.suggestions).toHaveLength(1);
-    expect(loaded.suggestions[0].recommendations).toEqual([{ rating: 100, tag: "work/acme" }]);
+    expect(loaded.suggestions[0].recommendations).toEqual([{ modelRating: 100, rating: 100, tag: "work/acme" }]);
     expect(loaded.suggestions[0]).toMatchObject({ excerpt: "Draft the launch email", taskCount: 1 });
     expect(predictedInterestEmFromSuggestions(loaded.suggestions, { now: NOW })).toBe(PREDICTED_INTEREST.high);
 

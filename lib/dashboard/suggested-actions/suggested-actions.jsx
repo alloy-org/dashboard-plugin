@@ -1,9 +1,9 @@
 // Suggested Actions: contextual recommendations the user can act on in one click. Its first kind suggests tags for
 // recently created, untagged, out-of-domain, or frequently opened notes, rated against the tags the user already
 // files recent notes under. A band under the header counts the notes and applies every row shown. Each row shows a
-// note with the tags it already has, the tags that fit it as toggles with the best one selected, and an Apply button;
-// an applied row stays in place with an Undo until the next load. Rows are paged, as many to a page as the widget's
-// height fits, with numbered pages in the footer.
+// note with the tags it already has, the tags that fit it as toggles with the best one selected (unless applying it
+// would create a new tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are
+// paged, as many to a page as the widget's height fits, with numbered pages in the footer.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
 import "dashboard/styles/suggested-actions.scss";
 import { suggestionsByInterest } from "dashboard/suggested-actions/suggested-actions-interest";
@@ -95,6 +95,18 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
 }
 
 // ----------------------------------------------------------------------------------------------
+// @desc The tags a row starts with selected: its best-rated tag, unless applying that tag would create it. A new tag is
+//   only ever applied by the user checking it.
+// @param {object} suggestion - { recommendations }, best first.
+// @returns {Set<string>} The selection, empty when the best-rated tag is new.
+export function defaultSelectedTags(suggestion) {
+  const topRecommendations = suggestion.recommendations.slice(0, 1);
+  const existingTopRecommendations = topRecommendations.filter(recommendation => !recommendation.isNewTag);
+  const topTags = existingTopRecommendations.map(({ tag }) => tag);
+  return new Set(topTags);
+}
+
+// ----------------------------------------------------------------------------------------------
 // @desc The pages the pager names, as zero-based indexes, with null where a run of pages is elided. Up to
 //   MAXIMUM_PAGE_NUMBERS_SHOWN pages are all named; past that the first, the last, and the current page with its
 //   neighbors are.
@@ -137,6 +149,19 @@ export function suggestionMetaText(suggestion, now = new Date()) {
   const updatedText = _updatedText(suggestion.noteUpdatedAt, now);
   if (updatedText) parts.push(updatedText);
   return parts.join(" · ");
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The hover text of a recommended tag: its 0–100 relevance, the model's own rating when the hierarchy adjustment
+//   changed it, and whether applying it creates the tag.
+// @param {object} recommendation - { isNewTag, modelRating, rating, tag }; modelRating is absent on a suggestion
+//   stored before it was recorded.
+// @returns {string} Such as "music · Relevance: 76 of 100 (decision model rated 78; 2 off for a better-rated sub-tag)".
+export function tagChipTitle({ isNewTag, modelRating, rating, tag }) {
+  const adjustment = Number.isFinite(modelRating) && modelRating !== rating
+    ? ` (decision model rated ${ modelRating }; ${ modelRating - rating } off for a better-rated sub-tag)` : "";
+  const newTagText = isNewTag ? " · Applying it creates this new tag" : "";
+  return `${ tag } · Relevance: ${ rating } of 100${ adjustment }${ newTagText }`;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -233,18 +258,24 @@ function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, o
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc A recommended tag as a toggle: a check when selected and a # otherwise, the tag's parents in regular weight
-//   and its own name in bold, then its fit rating, marked as a best guess when no tag fit the note well.
-// @param {object} props - { isBestGuess, isDisabled, isSelected, onToggle, rating, tag }.
+// @desc A recommended tag as a toggle: a check when selected, a + for a tag that does not exist yet, and a #
+//   otherwise; the tag's parents in regular weight and its own name in bold; a "new tag" badge when applying it creates
+//   the tag; then its fit rating, marked as a best guess when no tag fit the note well. Hovering shows the relevance.
+// @param {object} props - { isBestGuess, isDisabled, isSelected, onToggle, recommendation }: recommendation is
+//   { isNewTag, modelRating, rating, tag }.
 // @returns {JSX.Element} The chip.
-function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, rating, tag }) {
+function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, recommendation }) {
+  const { isNewTag, rating, tag } = recommendation;
   const { leaf, parentPath } = _tagParts(tag);
+  const unselectedMark = isNewTag ? "+" : "#";
+  const chipClassName = `suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }${
+    isNewTag ? " suggested-actions-tag-chip--new" : "" }`;
   return (
-    <label className={`suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }`}
-      title={`${ tag }: fit rating ${ rating } of 100`}>
+    <label className={chipClassName} title={tagChipTitle(recommendation)}>
       <input checked={isSelected} className="suggested-actions-tag-input" disabled={isDisabled} onChange={onToggle} type="checkbox" />
-      <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : "#"}</span>
+      <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : unselectedMark}</span>
       <span className="suggested-actions-tag-name">{parentPath}<strong>{leaf}</strong></span>
+      {isNewTag ? <span className="suggested-actions-new-tag-badge">new tag</span> : null}
       <span className="suggested-actions-tag-rating">{isBestGuess ? `${ rating } · best guess` : rating}</span>
     </label>
   );
@@ -295,9 +326,9 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
         <p className="suggested-actions-meta">{suggestionMetaText(suggestion)}</p>
       </div>
       <div aria-label={`Tags for ${ noteName }`} className="suggested-actions-tag-list" role="group">
-        {recommendations.map(({ rating, tag }) => (
-          <TagChip isBestGuess={isBestGuess} isDisabled={isBusy} isSelected={selectedTags.has(tag)} key={tag}
-            onToggle={() => onToggleTag(suggestion, tag)} rating={rating} tag={tag} />
+        {recommendations.map(recommendation => (
+          <TagChip isBestGuess={isBestGuess} isDisabled={isBusy} isSelected={selectedTags.has(recommendation.tag)}
+            key={recommendation.tag} onToggle={() => onToggleTag(suggestion, recommendation.tag)} recommendation={recommendation} />
         ))}
       </div>
       <button className={`suggested-actions-apply-button${ isBestGuess ? " suggested-actions-apply-button--tentative" : "" }`} disabled={isBusy || !orderedTags.length} onClick={() => onApply(suggestion)}
@@ -397,10 +428,10 @@ function useNoteStates(reloadCount) {
 function useSelectedTags(reloadCount) {
   const [selectedTagsByNote, setSelectedTagsByNote] = useState({});
   useEffect(() => setSelectedTagsByNote({}), [reloadCount]);
-  const selectedTagsFor = useCallback(suggestion => selectedTagsByNote[suggestion.noteUuid] || _defaultSelectedTags(suggestion),
+  const selectedTagsFor = useCallback(suggestion => selectedTagsByNote[suggestion.noteUuid] || defaultSelectedTags(suggestion),
     [selectedTagsByNote]);
   const toggleTag = useCallback((suggestion, tag) => setSelectedTagsByNote(selections => {
-    const nextTags = new Set(selections[suggestion.noteUuid] || _defaultSelectedTags(suggestion));
+    const nextTags = new Set(selections[suggestion.noteUuid] || defaultSelectedTags(suggestion));
     if (nextTags.has(tag)) nextTags.delete(tag); else nextTags.add(tag);
     return { ...selections, [suggestion.noteUuid]: nextTags };
   }), []);
@@ -435,15 +466,6 @@ function useTagSuggestions(app, { initialSuggestions, reloadCount }) {
     return () => { isActive = false; };
   }, [app, reloadCount]);
   return { error, progress, result };
-}
-
-// ----------------------------------------------------------------------------------------------
-// @desc The tags a row starts with selected: its best-rated tag.
-// @param {object} suggestion - { recommendations }, best first.
-// @returns {Set<string>} The selection.
-function _defaultSelectedTags(suggestion) {
-  const topTags = suggestion.recommendations.slice(0, 1).map(({ tag }) => tag);
-  return new Set(topTags);
 }
 
 // ----------------------------------------------------------------------------------------------

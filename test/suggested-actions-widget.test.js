@@ -8,22 +8,25 @@ import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME } fro
 import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 
-const { default: SuggestedActionsWidget, pagerEntries, suggestionMetaText } = await import("dashboard/suggested-actions/suggested-actions");
+const { default: SuggestedActionsWidget, defaultSelectedTags, pagerEntries, suggestionMetaText,
+  tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
 
 // ----------------------------------------------------------------------------------------------
 // @desc A mock app whose Suggested Actions data note holds a fresh catalog and the given waiting suggestions, one note
 //   per suggestion.
 // @param {number} [noteCount=1] - Suggestions to store; the first is for "Launch notes".
-// @param {object} [options] - { bestRating }: the first note's best tag rating; others rate 99 less their number.
+// @param {object} [options] - { bestRating, firstRecommendations }: the first note's best tag rating, or its whole list
+//   of recommendations; others rate 99 less their number.
 // @returns {object} The app.
-function appWithStoredSuggestions(noteCount = 1, { bestRating = null } = {}) {
+function appWithStoredSuggestions(noteCount = 1, { bestRating = null, firstRecommendations = null } = {}) {
   const now = new Date();
   const tagSuggestions = {};
   const notesByUuid = new Map();
   for (let index = 1; index <= noteCount; index += 1) {
     const noteName = index === 1 ? "Launch notes" : `Note ${ index }`;
     tagSuggestions[`note-${ index }`] = { contentLength: 300, excerpt: `Opening of ${ noteName }`, hasTasks: true, noteName,
-      ratedAt: now.toISOString(), reasons: ["untagged"], recommendations: bestRating && index === 1 ? [{ rating: bestRating, tag: "work/acme" }]
+      ratedAt: now.toISOString(), reasons: ["untagged"], recommendations: firstRecommendations && index === 1 ? firstRecommendations
+        : bestRating && index === 1 ? [{ rating: bestRating, tag: "work/acme" }]
         : [{ rating: 99 - index, tag: "work/acme" }, { rating: 91, tag: "health" }],
       status: "pending", taskCount: 2 };
     notesByUuid.set(`note-${ index }`, { name: noteName, tags: [], updated: now.toISOString(), uuid: `note-${ index }` });
@@ -163,5 +166,40 @@ describe("dev tag suggestion seed", () => {
     expect(suggestions.length).toBeGreaterThanOrEqual(DEV_MINIMUM_TAG_SUGGESTIONS);
     expect(suggestions.find(suggestion => suggestion.noteUuid === "note-suggest-1")).toMatchObject({ taskCount: 6 });
     expect(await seedDevTagSuggestions(app)).toBe(0);
+  });
+});
+
+describe("tag chips", () => {
+  it("states the relevance on hover, with the model's rating when the hierarchy adjustment changed it", () => {
+    expect(tagChipTitle({ modelRating: 78, rating: 78, tag: "music" })).toBe("music · Relevance: 78 of 100");
+    expect(tagChipTitle({ modelRating: 80, rating: 76, tag: "music" }))
+      .toBe("music · Relevance: 76 of 100 (decision model rated 80; 4 off for a better-rated sub-tag)");
+    expect(tagChipTitle({ rating: 70, tag: "music" })).toBe("music · Relevance: 70 of 100");
+    expect(tagChipTitle({ isNewTag: true, modelRating: 90, rating: 90, tag: "recipes" })).toContain("creates this new tag");
+  });
+
+  it("starts with the best tag selected, unless applying it would create a new tag", () => {
+    expect([...defaultSelectedTags({ recommendations: [{ rating: 95, tag: "work" }, { rating: 91, tag: "health" }] })]).toEqual(["work"]);
+    expect([...defaultSelectedTags({ recommendations: [{ isNewTag: true, rating: 95, tag: "recipes" },
+      { rating: 91, tag: "health" }] })]).toEqual([]);
+  });
+
+  it("badges a new tag and leaves it unchecked", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const firstRecommendations = [{ isNewTag: true, modelRating: 92, rating: 92, tag: "recipes" }];
+    const app = appWithStoredSuggestions(1, { firstRecommendations });
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    // Refresh starts a load of this app's suggestions rather than joining one an earlier test left behind.
+    await act(async () => { container.querySelector(".suggested-actions-refresh-button").click(); });
+    await settle();
+    const chip = container.querySelector(".suggested-actions-tag-chip--new");
+    expect(chip.textContent).toContain("new tag");
+    expect(chip.querySelector("input").checked).toBe(false);
+    expect(chip.getAttribute("title")).toContain("Relevance: 92 of 100");
+    act(() => root.unmount());
+    container.remove();
   });
 });

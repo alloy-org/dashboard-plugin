@@ -5,6 +5,21 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Suggested Actions: hover relevance, generally recommended new tags, shared header colors
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/suggested-actions/recommended-tags.js` — `GENERALLY_RECOMMENDED_TAGS`, a starter set of 17 tags with descriptions and alternate names (daily-jots left out because the host applies it). `catalogTagsWithRecommendedTags` adds each one the user doesn't already have when the catalog holds fewer than 100 tags, marked `isNewTag`.
+
+**Files modified:**
+- `lib/dashboard/suggested-actions/tag-fit-rating.js` — A new tag's score question describes the tag instead of listing its notes. Ratings carry `isNewTag`. Recommendations store `modelRating`, the model's rating before the hierarchy adjustment, beside the adjusted `rating`. The fast-model prompt mentions descriptions.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js` — Rates notes against the catalog plus recommended tags, and logs each rated note's eight best-rated tags.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx` — `tagChipTitle` sets the hover text to "Relevance: N of 100", with the model's rating when the adjustment changed it, and notes when a tag is new. A new tag gets a "+" mark, a dashed outline and a "new tag" badge, and `defaultSelectedTags` never pre-selects it.
+- `lib/dashboard/styles/suggested-actions.scss` — Removed the header color override so the header matches other widgets. Added the new-tag chip and badge styles.
+- `test/suggested-actions.test.js`, `test/suggested-actions-widget.test.js` — Tests for model ratings, new-tag questions, the recommended-tag merge, hover text, default selection, and the new-tag badge.
+
+---
+
 ## 2026-12-05 — Dashboard data notes written in batches while background work processes projects
 
 **Model:** Claude Opus 5.5

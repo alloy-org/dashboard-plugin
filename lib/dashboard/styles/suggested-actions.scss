@@ -1,5 +1,5 @@
-// Suggested Actions widget: a dark header bar, a tinted band with the count and Apply-all, a paged list of notes on
-// alternating fills, and a footer band holding the shown range and the pager. Each row holds the note (name with the
+// Suggested Actions widget: the header every widget shares, a tinted band with the count and Apply-all, a paged list
+// of notes on alternating fills, and a footer band holding the shown range and the pager. Each row holds the note (name with the
 // tags it has, opening, summary line), its recommended tags as monospace toggle chips, a two-line Apply button
 // (outlined when the tag is only a best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
 // four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
@@ -13,9 +13,6 @@ $suggested-actions-pager-target-size: 44px;
 $suggested-actions-tag-mark-size: 20px;
 
 .widget-suggested-actions {
-  // The header takes the host's dark banner fill instead of its action color; the header rules read these properties.
-  --dashboard-color-header-bg: var(--dashboard-color-bg-banner);
-  --dashboard-color-header-text: var(--dashboard-color-text-on-banner);
   container-type: inline-size;
 
   .widget-body {
@@ -241,6 +238,24 @@ $suggested-actions-tag-mark-size: 20px;
     strong {
       font-weight: 800;
     }
+  }
+
+  // A tag that does not exist yet is outlined in dashes, and badged, so applying it reads as creating it.
+  .suggested-actions-tag-chip.suggested-actions-tag-chip--new {
+    border-style: dashed;
+  }
+
+  .suggested-actions-new-tag-badge {
+    background: $color-bg-warning;
+    border-radius: $radius-sm;
+    color: $color-text;
+    flex-shrink: 0;
+    font-family: $font-sans;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 6px;
+    text-transform: uppercase;
+    white-space: nowrap;
   }
 
   .suggested-actions-tag-rating {
