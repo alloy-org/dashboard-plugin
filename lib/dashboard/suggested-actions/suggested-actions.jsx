@@ -3,22 +3,25 @@
 // files recent notes under. A band under the header counts the notes and applies every row shown. Each row shows a
 // note with the tags it already has, the tags that fit it as toggles with the best one selected (unless applying it
 // would create a new tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are
-// paged, as many to a page as the widget's height fits, with numbered pages in the footer.
+// ordered by score and paged, three to a page per cell of height the user gave the widget (six when it is two cells
+// tall), fewer when its height fits fewer, with numbered pages in the footer. A row that stays on screen for ten seconds
+// while the dashboard is visible is counted as seen once per load, which lowers its score on later loads.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
 import "dashboard/styles/suggested-actions.scss";
-import { suggestionsByInterest } from "dashboard/suggested-actions/suggested-actions-interest";
-import { applySuggestedTags, dismissTagSuggestion, loadTagSuggestionsOnce,
+import { SEEN_DWELL_MILLISECONDS, suggestionsByScore } from "dashboard/suggested-actions/suggested-actions-score";
+import { applySuggestedTags, dismissTagSuggestion, loadTagSuggestionsOnce, recordSuggestionsSeen,
   undoAppliedTags } from "dashboard/suggested-actions/suggested-actions-service";
 import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
-import WidgetWrapper from "dashboard/widget-wrapper";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import WidgetWrapper, { WidgetSizeContext } from "dashboard/widget-wrapper";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { logIfEnabled } from "util/log";
 
 // Page numbers the pager shows at most before it elides the ones far from the current page.
 const MAXIMUM_PAGE_NUMBERS_SHOWN = 5;
-// Rows on a page before the widget has measured how many fit, and on a phone, where the widget grows to its content.
-export const DEFAULT_PAGE_SIZE = 3;
+// Rows on a page per cell of height the widget has: the most a page holds, before the widget has measured how many
+// fit, and on a phone, where the widget grows to its content.
+export const SUGGESTIONS_PER_CELL_HEIGHT = 3;
 const DAY_MILLISECONDS = 86400000;
 const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
@@ -33,19 +36,22 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
   const [reloadCount, setReloadCount] = useState(0);
   const { error, progress, result } = useTagSuggestions(app, { initialSuggestions, reloadCount });
   useWidgetLoadedEvent("suggested-actions", result !== null && !error, !!error);
-  const orderedSuggestions = useMemo(() => suggestionsByInterest(result?.suggestions || []), [result]);
+  const orderedSuggestions = useMemo(() => suggestionsByScore(result?.suggestions || []), [result]);
   const { noteStates, runNoteAction } = useNoteStates(reloadCount);
   const { selectedTagsFor, toggleTag } = useSelectedTags(reloadCount);
   const statusFor = suggestion => noteStates[suggestion.noteUuid]?.status || null;
   const visibleSuggestions = orderedSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.dismissed);
   const openSuggestions = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied);
   const listRef = useRef(null);
-  const pageSize = useFittingPageSize(listRef, visibleSuggestions.length);
+  const cellSizing = useContext(WidgetSizeContext);
+  const maximumPageSize = SUGGESTIONS_PER_CELL_HEIGHT * Math.max(1, Number(cellSizing?.gridHeightSize) || 1);
+  const pageSize = useFittingPageSize(listRef, visibleSuggestions.length, maximumPageSize);
   const [pageIndex, setPageIndex] = useState(0);
   const pageCount = Math.max(1, Math.ceil(visibleSuggestions.length / pageSize));
   const shownPageIndex = Math.min(pageIndex, pageCount - 1);
   const shownSuggestions = visibleSuggestions.slice(shownPageIndex * pageSize, (shownPageIndex + 1) * pageSize);
   const shownOpenSuggestions = shownSuggestions.filter(suggestion => !statusFor(suggestion));
+  useSeenSuggestionCounting(app, shownOpenSuggestions.map(suggestion => suggestion.noteUuid));
 
   const applySuggestion = useCallback(suggestion => {
     const tags = _orderedSelectedTags(suggestion, selectedTagsFor(suggestion));
@@ -344,15 +350,17 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc How many rows fit on a page. Starting from DEFAULT_PAGE_SIZE, a page that overflows the list loses a row,
-//   and a page with room for its tallest row again gains one, below the smallest size that has overflowed. A change
-//   of width forgets that bound and starts again from the default. A list as tall as its content, as on a phone,
-//   never overflows or has room, so it keeps the default.
+// @desc How many rows fit on a page, up to a maximum. Starting from the maximum, a page that overflows the list loses
+//   a row, and a page with room for its tallest row again gains one, below the smallest size that has overflowed and
+//   never past the maximum. A change of width or of the maximum forgets that bound and starts again from the maximum.
+//   A list as tall as its content, as on a phone, never overflows or has room, so it keeps the maximum.
 // @param {object} listRef - Ref to the list element.
 // @param {number} itemCount - Rows there are to page through.
+// @param {number} maximumPageSize - The most rows a page may hold.
 // @returns {number} Rows per page, at least 1.
-function useFittingPageSize(listRef, itemCount) {
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+function useFittingPageSize(listRef, itemCount, maximumPageSize) {
+  const [fittedPageSize, setPageSize] = useState(maximumPageSize);
+  const pageSize = Math.min(fittedPageSize, maximumPageSize);
   const [, setMeasureCount] = useState(0);
   const overflowSizeRef = useRef(Infinity);
   useLayoutEffect(() => {
@@ -370,9 +378,14 @@ function useFittingPageSize(listRef, itemCount) {
     }
     const usedHeight = rows.reduce((sum, row) => sum + row.offsetHeight, 0);
     const hasRoom = list.clientHeight - usedHeight >= tallestRowHeight;
-    if (hasRoom && itemCount > pageSize && pageSize + 1 < overflowSizeRef.current) setPageSize(pageSize + 1);
+    const canGrow = itemCount > pageSize && pageSize < maximumPageSize && pageSize + 1 < overflowSizeRef.current;
+    if (hasRoom && canGrow) setPageSize(pageSize + 1);
   });
   const hasList = itemCount > 0;
+  useEffect(() => {
+    overflowSizeRef.current = Infinity;
+    setPageSize(maximumPageSize);
+  }, [maximumPageSize]);
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver !== "function") return undefined;
@@ -381,13 +394,47 @@ function useFittingPageSize(listRef, itemCount) {
       if (list.clientWidth === lastWidth) return;
       lastWidth = list.clientWidth;
       overflowSizeRef.current = Infinity;
-      setPageSize(DEFAULT_PAGE_SIZE);
+      setPageSize(maximumPageSize);
       setMeasureCount(count => count + 1);
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, [hasList, listRef]);
+  }, [hasList, listRef, maximumPageSize]);
   return pageSize;
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Count the rows on screen as seen once they have stayed there for SEEN_DWELL_MILLISECONDS while the dashboard
+//   is visible. Each note is counted at most once per load, and the rows counted together are written in one update.
+//   Changing page, or the dashboard being hidden, restarts the wait for the rows not yet counted.
+// @param {object} app - Amplenote app bridge.
+// @param {Array<string>} shownNoteUuids - The notes of the open rows on screen.
+function useSeenSuggestionCounting(app, shownNoteUuids) {
+  const countedNoteUuidsRef = useRef(new Set());
+  const shownNoteUuidsKey = shownNoteUuids.join("|");
+  useEffect(() => {
+    const candidateNoteUuids = shownNoteUuidsKey ? shownNoteUuidsKey.split("|") : [];
+    if (!candidateNoteUuids.some(noteUuid => !countedNoteUuidsRef.current.has(noteUuid))) return undefined;
+    let dwellTimer = null;
+    const countSeen = () => {
+      if (document.hidden) return;
+      const seenNoteUuids = candidateNoteUuids.filter(noteUuid => !countedNoteUuidsRef.current.has(noteUuid));
+      if (!seenNoteUuids.length) return;
+      seenNoteUuids.forEach(noteUuid => countedNoteUuidsRef.current.add(noteUuid));
+      recordSuggestionsSeen(app, seenNoteUuids).catch(error => logIfEnabled("[SuggestedActions] could not record seen rows", error?.message));
+    };
+    const startDwell = () => {
+      window.clearTimeout(dwellTimer);
+      dwellTimer = window.setTimeout(countSeen, SEEN_DWELL_MILLISECONDS);
+    };
+    const handleVisibilityChange = () => (document.hidden ? window.clearTimeout(dwellTimer) : startDwell());
+    if (!document.hidden) startDwell();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearTimeout(dwellTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [app, shownNoteUuidsKey]);
 }
 
 // ----------------------------------------------------------------------------------------------

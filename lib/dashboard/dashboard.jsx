@@ -34,7 +34,7 @@ import useDashboardWorkQueue from 'hooks/use-dashboard-work-queue';
 import useDomainTasks from 'hooks/use-domain-tasks';
 import useExternalCalendarEvents from 'hooks/use-external-calendar-events';
 import { useProjectMaintenanceQueue } from 'hooks/use-project-maintenance-queue';
-import useSuggestedActionsInterest from 'hooks/use-suggested-actions-interest';
+import useSuggestedActionsVisibility from 'hooks/use-suggested-actions-visibility';
 import LayoutPickerWidget, { saveLayoutWithProfile } from 'layout-picker';
 import { WIDGET_REGISTRY } from 'layout-profiles';
 import LazyWidgetMount from "lazy-widget-mount";
@@ -48,7 +48,7 @@ import QuickActionsWidget from 'quick-actions';
 import RecentNotesWidget from 'recent-notes';
 import SharedNotesWidget from 'shared-notes';
 import SuggestedActionsWidget from 'dashboard/suggested-actions/suggested-actions';
-import { componentsWithSuggestedActions, SUGGESTED_ACTIONS_WIDGET_ID } from 'dashboard/suggested-actions/suggested-actions-placement';
+import { componentsWithSuggestedActions, SUGGESTED_ACTIONS_WIDGET_ID, widgetIdsKeepingSuggestedActions } from 'dashboard/suggested-actions/suggested-actions-placement';
 import TaskDomains from 'task-domains';
 import { backgroundSplashUrl } from 'util/background-splash-images';
 import { dateKeyFromDateInput, localMidnightFromDateInput, weekStartFromDateInput } from 'util/date-utility';
@@ -687,12 +687,16 @@ export default function DashboardApp({ app, initPromise }) {
   );
 
   const { activeComponents } = useDashboardLayout({ configParams });
-  // Suggested Actions takes the slot its predicted attention earns this load, or none, whatever the saved layout says.
-  const { predictedInterestEm, storedSuggestions: suggestedActionsSuggestions } = useSuggestedActionsInterest(app);
-  const placedComponents = useMemo(() => componentsWithSuggestedActions(activeComponents, predictedInterestEm),
-    [activeComponents, predictedInterestEm]);
+  // Suggested Actions shows at the user's position in the saved layout when its suggestions score high enough this load.
+  const { isShown: suggestedActionsShown, storedSuggestions: suggestedActionsSuggestions } = useSuggestedActionsVisibility(app);
+  const placedComponents = useMemo(() => componentsWithSuggestedActions(activeComponents, suggestedActionsShown),
+    [activeComponents, suggestedActionsShown]);
 
-  const { draggingWidgetId, displayedComponents } = useDashboardDrag(placedComponents, handleLayoutPersist);
+  const handleDragReorder = useCallback(
+    widgetIds => handleLayoutPersist(widgetIdsKeepingSuggestedActions(widgetIds, activeComponents)),
+    [activeComponents, handleLayoutPersist]
+  );
+  const { draggingWidgetId, displayedComponents } = useDashboardDrag(placedComponents, handleDragReorder);
   const { clearFocusedWidget, expandedWidgetId, focusedWidgetId, focusedWidgetSurfaceStyle, isWidgetFocusMode,
     widgetFocusTransforms } = useDashboardWidgetFocus(draggingWidgetId, focusState);
   const { incomingBackgroundUrl, swapBackground, swappedBackgroundUrl } = useBackgroundSwap();
@@ -769,7 +773,7 @@ export default function DashboardApp({ app, initPromise }) {
 
   // Ids of the widget cells actually rendered this pass (unknown widgetIds render nothing and so
   // never settle); the tracker fires one aggregate Plausible event once all of these have settled.
-  // Suggested Actions joins the grid once its attention is predicted, and a changed id list restarts the tracker, so
+  // Suggested Actions joins the grid once its visibility is decided, and a changed id list restarts the tracker, so
   // it is not counted.
   const renderedWidgetIds = displayedComponents
     .map((config, index) => config?.widgetId || DEFAULT_DASHBOARD_COMPONENTS[index]?.widgetId)

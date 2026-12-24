@@ -46,6 +46,11 @@ function deriveInitialIds(currentLayout, excludeWidgetIds) {
 }
 
 // ------------------------------------------------------------------------------------------
+// @desc Each widget's starting width and height in the Sizing tab: registry defaults, overlaid with the saved layout,
+//   with a saved width outside the widget's min/max horizontal tiles brought inside them.
+// @param {Array<Object>|*} currentLayout - The saved layout; anything but an array is treated as empty.
+// @param {Array<string>} excludeWidgetIds - Widgets left out of the popup.
+// @returns {Object} Map of widgetId to { gridWidthSize, gridHeightSize }.
 function deriveInitialSizing(currentLayout, excludeWidgetIds) {
   const excluded = new Set(excludeWidgetIds || []);
   const sizing = {};
@@ -58,8 +63,10 @@ function deriveInitialSizing(currentLayout, excludeWidgetIds) {
   const layoutArray = Array.isArray(currentLayout) ? currentLayout : [];
   layoutArray.forEach(c => {
     if (sizing[c.widgetId]) {
+      const widget = getWidget(c.widgetId);
+      const savedWidth = c.gridWidthSize || sizing[c.widgetId].gridWidthSize;
       sizing[c.widgetId] = {
-        gridWidthSize: c.gridWidthSize || sizing[c.widgetId].gridWidthSize,
+        gridWidthSize: Math.min(widget.maxHorizontalTiles || 4, Math.max(widget.minHorizontalTiles || 1, savedWidth)),
         gridHeightSize: c.gridHeightSize || 1,
       };
     }
@@ -211,9 +218,12 @@ function LayoutSection({ sectionId, label, icon, items, ctx }) {
 function SizingItem({ widgetId, position, renderedCount, sizing, onSizingChange, onMoveRendered }) {
   const widget = getWidget(widgetId);
   if (!widget) return null;
-  const currentWidth = sizing[widgetId]?.gridWidthSize ?? widget.defaultGridWidthSize ?? 1;
-  const currentHeight = sizing[widgetId]?.gridHeightSize ?? 1;
+  const minWidth = widget.minHorizontalTiles || 1;
   const maxWidth = widget.maxHorizontalTiles || 4;
+  const storedWidth = sizing[widgetId]?.gridWidthSize ?? widget.defaultGridWidthSize ?? 1;
+  const currentWidth = Math.min(maxWidth, Math.max(minWidth, storedWidth));
+  const currentHeight = sizing[widgetId]?.gridHeightSize ?? 1;
+  const widthOptions = Array.from({ length: maxWidth - minWidth + 1 }, (_, offset) => minWidth + offset);
   const maxHeight = widget.maxVerticalTiles || 2;
 
   return (
@@ -230,9 +240,7 @@ function SizingItem({ widgetId, position, renderedCount, sizing, onSizingChange,
             value={currentWidth}
             onChange={e => onSizingChange(widgetId, 'gridWidthSize', Number(e.target.value))}
           >
-            {Array.from({ length: maxWidth }, (_, i) => (
-              <option key={i + 1} value={i + 1}>{`${i + 1}`}</option>
-            ))}
+            {widthOptions.map(width => <option key={width} value={width}>{`${width}`}</option>)}
           </select>
         </div>
         <div className="dashboard-layout-popup-sizing-field">

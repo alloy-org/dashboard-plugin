@@ -5,6 +5,27 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Suggested Actions: full width only, shown at the user's position when its suggestions score 100+
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/suggested-actions/suggested-actions-score.js` — A suggestion scores its best tag's rating, less 10 per load it stayed on screen 10 s and 3 per day since its note was updated. The widget shows when its three best scores add up to 100 or more. Also orders rows by score.
+- `lib/hooks/use-suggested-actions-visibility.js` — Decides once per load whether the widget shows, and still rates new notes in the background when it doesn't.
+
+**Files removed:**
+- `lib/dashboard/suggested-actions/suggested-actions-interest.js`, `lib/hooks/use-suggested-actions-interest.js` — The high/medium/low attention prediction that chose the widget's slot.
+
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions-placement.js` — `componentsWithSuggestedActions` keeps the widget at its saved position, full width, and only shows or hides it. Partway through a row, `componentsWithFullWidthComponentAt` moves up the next widgets (up to 3) that complete the row, or else uses the next row start. `widgetIdsKeepingSuggestedActions` keeps it in the layout when a drag saves while it is hidden.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js` — `readStoredTagSuggestions` returns `seenCount`. Added `recordSuggestionsSeen`.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx` — Rows are ordered by score. A page holds up to 3 rows per cell of height (`SUGGESTIONS_PER_CELL_HEIGHT`, so 6 when 2 tall), fewer when they don't fit. `useSeenSuggestionCounting` counts each open row on screen for 10 s while the dashboard is visible, once per load.
+- `lib/dashboard/dashboard.jsx` — Uses the visibility hook. Drag reorders go through `widgetIdsKeepingSuggestedActions`.
+- `lib/dashboard/layout-profiles.js` — The registry entry has `minHorizontalTiles: 4` and moved to third, after two 2-wide widgets, which also makes it third in the default layout. Every profile puts it third.
+- `lib/dashboard/dashboard-layout-popup.jsx` — Width options run from a widget's min to max horizontal tiles, and saved widths are clamped to them.
+- `test/suggested-actions.test.js`, `test/suggested-actions-widget.test.js` — Tests for scores, visibility, seen counting, placement, row filling, drag saves, profiles, and six rows per page when two cells tall.
+
+---
+
 ## 2026-12-24 — Dashboard Layout popup opens on Sizing, with up/down reorder buttons that keep the row under the cursor
 
 **Model:** Claude Opus 5.5

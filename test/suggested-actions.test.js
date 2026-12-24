@@ -3,14 +3,16 @@
 import { jest } from "@jest/globals";
 import DecisionsResponse from "providers/decisions-response";
 import { DecisionsEndpoint } from "providers/decisions-endpoint";
-import { PREDICTED_INTEREST, predictedInterestEmFromSuggestion, predictedInterestEmFromSuggestions,
-  suggestionsByInterest } from "dashboard/suggested-actions/suggested-actions-interest";
-import { componentsWithSuggestedActions, rowStartIndexesFromComponents } from "dashboard/suggested-actions/suggested-actions-placement";
+import { shouldShowSuggestedActions, suggestionScore, suggestionsByScore,
+  widgetScoreFromSuggestions } from "dashboard/suggested-actions/suggested-actions-score";
+import { componentsWithSuggestedActions, rowStartIndexesFromComponents,
+  widgetIdsKeepingSuggestedActions } from "dashboard/suggested-actions/suggested-actions-placement";
+import { LAYOUT_PROFILES, WIDGET_REGISTRY } from "dashboard/layout-profiles";
 import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent,
-  openTaskCountFromContent } from "dashboard/suggested-actions/suggested-actions-service";
+  openTaskCountFromContent, recordSuggestionsSeen } from "dashboard/suggested-actions/suggested-actions-service";
 import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
   RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
-import { SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
+import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
 import { lineageFromTag, tagCatalogFromNoteHandles } from "dashboard/suggested-actions/tag-catalog";
 import { hierarchyAdjustedRatings, recommendedTagsFromRatings, tagFitRatingFromResponse,
   tagFitRequests } from "dashboard/suggested-actions/tag-fit-rating";
@@ -185,43 +187,95 @@ describe("candidate notes", () => {
   });
 });
 
-describe("attention and placement", () => {
-  const highSuggestion = { contentLength: 0, hasTasks: true, noteTags: ["daily-jots"], noteUpdatedAt: daysAgo(2),
-    recommendations: [{ rating: 94, tag: "work" }] };
+describe("score and visibility", () => {
+  const freshSuggestion = { noteUpdatedAt: NOW.toISOString(), recommendations: [{ rating: 90, tag: "work" }], seenCount: 0 };
 
-  it("predicts high, medium, low, and none", () => {
-    expect(predictedInterestEmFromSuggestion(highSuggestion, { now: NOW })).toBe(PREDICTED_INTEREST.high);
-    expect(predictedInterestEmFromSuggestion({ ...highSuggestion, noteTags: ["home"] }, { now: NOW })).toBe(PREDICTED_INTEREST.medium);
-    expect(predictedInterestEmFromSuggestion({ ...highSuggestion, noteUpdatedAt: daysAgo(10) }, { now: NOW })).toBe(PREDICTED_INTEREST.medium);
-    expect(predictedInterestEmFromSuggestion({ ...highSuggestion, recommendations: [{ rating: 72, tag: "work" }] }, { now: NOW }))
-      .toBe(PREDICTED_INTEREST.low);
-    expect(predictedInterestEmFromSuggestions([], { now: NOW })).toBe(PREDICTED_INTEREST.none);
+  it("starts from the best rating, losing 10 per counted showing and 3 per day since the note was updated", () => {
+    expect(suggestionScore(freshSuggestion, { now: NOW })).toBe(90);
+    expect(suggestionScore({ ...freshSuggestion, seenCount: 2 }, { now: NOW })).toBe(70);
+    expect(suggestionScore({ ...freshSuggestion, noteUpdatedAt: daysAgo(5) }, { now: NOW })).toBe(75);
+    expect(suggestionScore({ ...freshSuggestion, noteUpdatedAt: daysAgo(40), seenCount: 3 }, { now: NOW })).toBe(0);
+    expect(suggestionScore({ ...freshSuggestion, noteUpdatedAt: null }, { now: NOW })).toBe(90);
   });
 
-  it("orders suggestions by attention, then rating", () => {
-    const lowSuggestion = { ...highSuggestion, noteUuid: "low", recommendations: [{ rating: 80, tag: "x" }] };
-    const ordered = suggestionsByInterest([lowSuggestion, { ...highSuggestion, noteUuid: "high" }], { now: NOW });
-    expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["high", "low"]);
+  it("shows the widget when its three best suggestions add up to 100 or more", () => {
+    const weakSuggestion = { ...freshSuggestion, noteUpdatedAt: daysAgo(20) };
+    expect(widgetScoreFromSuggestions([freshSuggestion, weakSuggestion, weakSuggestion, weakSuggestion], { now: NOW })).toBe(150);
+    expect(shouldShowSuggestedActions([freshSuggestion, weakSuggestion], { now: NOW })).toBe(true);
+    expect(shouldShowSuggestedActions([freshSuggestion], { now: NOW })).toBe(false);
+    expect(shouldShowSuggestedActions([{ ...freshSuggestion, seenCount: 5 }, { ...freshSuggestion, seenCount: 5 }], { now: NOW })).toBe(false);
+    expect(shouldShowSuggestedActions([], { now: NOW })).toBe(false);
   });
 
-  it("places the full-width widget on a row start: under Quarterly Goals, two widgets lower, or last", () => {
-    const specLayout = ["planning", "agenda", "goal-coach", "day-sketch", "widget-5", "widget-6"].map(widgetId => ({ gridWidthSize: 2, widgetId }));
-    const placedIds = (components, interest) => componentsWithSuggestedActions(components, interest).map(component => component.widgetId);
-    expect(placedIds(specLayout, PREDICTED_INTEREST.high).indexOf("suggested-actions")).toBe(2);
-    expect(placedIds(specLayout, PREDICTED_INTEREST.medium).indexOf("suggested-actions")).toBe(4);
-    expect(placedIds(specLayout, PREDICTED_INTEREST.low).indexOf("suggested-actions")).toBe(6);
-    expect(componentsWithSuggestedActions(specLayout, PREDICTED_INTEREST.high)[2]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 4 });
+  it("orders suggestions by score, so a seen suggestion falls below a fresh one", () => {
+    const seenSuggestion = { ...freshSuggestion, noteUuid: "seen", recommendations: [{ rating: 95, tag: "work" }], seenCount: 2 };
+    const ordered = suggestionsByScore([seenSuggestion, { ...freshSuggestion, noteUuid: "fresh" }], { now: NOW });
+    expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["fresh", "seen"]);
+  });
 
-    const oneCellLayout = ["agenda", "quotes", "planning", "mood", "calendar"].map(widgetId => ({ widgetId }));
-    expect(placedIds(oneCellLayout, PREDICTED_INTEREST.high)).toEqual(["agenda", "quotes", "planning", "mood", "suggested-actions", "calendar"]);
-    const withoutGoals = [{ widgetId: "agenda" }, { widgetId: "suggested-actions" }, { widgetId: "quotes" }, { widgetId: "mood" }];
-    expect(placedIds(withoutGoals, PREDICTED_INTEREST.high)).toEqual(["agenda", "quotes", "mood", "suggested-actions"]);
-    expect(placedIds(withoutGoals, PREDICTED_INTEREST.none)).toEqual(["agenda", "quotes", "mood"]);
+  it("counts a showing of each seen note's suggestion in one write", async () => {
+    const ratedAt = new Date().toISOString();
+    const storedState = { tagCatalog: null, tagSuggestions: { first: { ratedAt, recommendations: [], seenCount: 1 },
+      second: { ratedAt, recommendations: [] } }, version: 1 };
+    const app = memoryApp([{ content: noteContentFromSuggestedActionsState(storedState), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" }]);
+    const state = await recordSuggestionsSeen(app, ["first", "second", "missing"]);
+    expect(state.tagSuggestions.first.seenCount).toBe(2);
+    expect(state.tagSuggestions.second.seenCount).toBe(1);
+    expect(state.tagSuggestions.missing).toBeUndefined();
+    expect(app.replaceNoteContent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("placement", () => {
+  const placedIds = (widgetIds, widths, isShown = true) => {
+    const components = widgetIds.map((widgetId, index) => ({ gridWidthSize: widgetId === "suggested-actions" ? 4 : widths[index], widgetId }));
+    return componentsWithSuggestedActions(components, isShown).map(component => component.widgetId);
+  };
+
+  it("shows the widget full width where the user put it when that starts a row, and leaves it out when hidden", () => {
+    const widgetIds = ["planning", "agenda", "suggested-actions", "quotes"];
+    expect(placedIds(widgetIds, [2, 2, 4, 2])).toEqual(widgetIds);
+    expect(placedIds(widgetIds, [2, 2, 4, 2], false)).toEqual(["planning", "agenda", "quotes"]);
+    expect(placedIds(widgetIds, [2, 2, 4, 2], null)).toEqual(["planning", "agenda", "quotes"]);
+    expect(placedIds(["planning", "agenda"], [2, 2])).toEqual(["planning", "agenda"]);
+    const placed = componentsWithSuggestedActions([{ gridWidthSize: 2, widgetId: "suggested-actions" }], true);
+    expect(placed[0]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 4, widgetId: "suggested-actions" });
+  });
+
+  it("completes a partly filled row with the next widgets that fit before placing the widget", () => {
+    expect(placedIds(["planning", "suggested-actions", "agenda", "quotes"], [2, 4, 2, 2])).toEqual(["planning", "agenda", "suggested-actions", "quotes"]);
+    expect(placedIds(["planning", "suggested-actions", "mood", "agenda", "calendar"], [2, 4, 1, 2, 1]))
+      .toEqual(["planning", "mood", "calendar", "suggested-actions", "agenda"]);
+  });
+
+  it("moves to the next row start when the next widgets cannot complete the row", () => {
+    expect(placedIds(["mood", "suggested-actions", "agenda", "quotes", "planning", "calendar"], [1, 4, 2, 2, 2, 1]))
+      .toEqual(["mood", "agenda", "suggested-actions", "quotes", "planning", "calendar"]);
+    expect(placedIds(["planning", "suggested-actions", "day-sketch", "peak-hours", "quotes"], [2, 4, 4, 4, 4]))
+      .toEqual(["planning", "suggested-actions", "day-sketch", "peak-hours", "quotes"]);
+  });
+
+  it("keeps the widget in the layout when a drag saves while it is hidden", () => {
+    const storedComponents = ["planning", "agenda", "suggested-actions", "quotes"].map(widgetId => ({ widgetId }));
+    expect(widgetIdsKeepingSuggestedActions(["agenda", "planning", "quotes"], storedComponents))
+      .toEqual(["agenda", "planning", "suggested-actions", "quotes"]);
+    expect(widgetIdsKeepingSuggestedActions(["suggested-actions", "agenda"], storedComponents)).toEqual(["suggested-actions", "agenda"]);
+    expect(widgetIdsKeepingSuggestedActions(["agenda"], [{ widgetId: "agenda" }])).toEqual(["agenda"]);
   });
 
   it("finds where grid rows start, wrapping a widget too wide for the rest of its row", () => {
     const components = [{ gridWidthSize: 3 }, { gridWidthSize: 2 }, { gridWidthSize: 2 }, { gridWidthSize: 4 }];
     expect(rowStartIndexesFromComponents(components)).toEqual([0, 1, 3, 4]);
+  });
+
+  it("is full width only, and every profile puts it third, under a first row of two 2-wide widgets", () => {
+    const registryEntry = WIDGET_REGISTRY.find(widget => widget.widgetId === "suggested-actions");
+    expect(registryEntry).toMatchObject({ defaultGridWidthSize: 4, maxHorizontalTiles: 4, minHorizontalTiles: 4 });
+    expect(WIDGET_REGISTRY.filter(widget => !widget.debugOnly).map(widget => widget.widgetId).indexOf("suggested-actions")).toBe(2);
+    LAYOUT_PROFILES.forEach(profile => {
+      expect(profile.widgets[2]).toEqual({ gridWidthSize: 4, widgetId: "suggested-actions" });
+      expect(profile.widgets.slice(0, 2).map(widget => widget.gridWidthSize)).toEqual([2, 2]);
+    });
   });
 });
 
@@ -243,7 +297,7 @@ describe("loading and applying suggestions", () => {
     expect(loaded.suggestions).toHaveLength(1);
     expect(loaded.suggestions[0].recommendations).toEqual([{ modelRating: 100, rating: 100, tag: "work/acme" }]);
     expect(loaded.suggestions[0]).toMatchObject({ excerpt: "Draft the launch email", taskCount: 1 });
-    expect(predictedInterestEmFromSuggestions(loaded.suggestions, { now: NOW })).toBe(PREDICTED_INTEREST.high);
+    expect(loaded.suggestions[0].seenCount).toBe(0);
 
     await applySuggestedTags(app, { noteUuid: "note-1", tags: ["work/acme"] });
     expect(app.notes.get("note-1").tags).toEqual(["work/acme"]);

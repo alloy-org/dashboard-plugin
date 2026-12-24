@@ -1,11 +1,13 @@
 // Tests for the Suggested Actions widget: a stored suggestion is shown with its best tag selected, applied, and undone;
-// rows are paged with Apply-all for the page shown; and the dev seed gives the widget at least seven suggestions.
+// rows are paged three to a page per cell of height, with Apply-all for the page shown; a row on screen for
+// ten seconds is counted as seen once; and the dev seed gives the widget at least seven suggestions.
 import { jest } from "@jest/globals";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { readStoredTagSuggestions } from "dashboard/suggested-actions/suggested-actions-service";
 import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME } from "dashboard/suggested-actions/suggested-actions-store";
 import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
+import { WidgetSizeContext } from "dashboard/widget-wrapper";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 
 const { default: SuggestedActionsWidget, defaultSelectedTags, pagerEntries, suggestionMetaText,
@@ -95,7 +97,18 @@ describe("SuggestedActionsWidget", () => {
     expect(container.querySelector(".suggested-actions-apply-button")).not.toBeNull();
   });
 
-  it("pages the rows and applies every row on the page shown", async () => {
+  it("shows three rows when they fit on one page", async () => {
+    const app = appWithStoredSuggestions(3);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(3);
+    expect(container.querySelector(".suggested-actions-pager")).toBeNull();
+    // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
+    await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+    await settle();
+  });
+
+  it("pages the rows three at a time and applies every row on the page shown", async () => {
     const app = appWithStoredSuggestions(7);
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
@@ -116,6 +129,42 @@ describe("SuggestedActionsWidget", () => {
     expect(app.addNoteTag).toHaveBeenCalledTimes(3);
     expect(container.querySelectorAll(".suggested-actions-item--applied")).toHaveLength(3);
     expect(container.textContent).toContain("4 notes could use a tag");
+  });
+
+  it("shows three rows per cell of height, so six on a page when the widget is two cells tall", async () => {
+    const app = appWithStoredSuggestions(8);
+    const tallWidget = createElement(WidgetSizeContext.Provider, { value: { gridHeightSize: 2, gridWidthSize: 4 } },
+      createElement(SuggestedActionsWidget, { app }));
+    await act(async () => { root.render(tallWidget); });
+    await settle();
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(6);
+    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–6 of 8");
+    // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
+    await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+    await settle();
+  });
+
+  it("counts the rows on screen as seen once, after ten seconds", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+    try {
+      const app = appWithStoredSuggestions(2);
+      await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      const writesBefore = app.replaceNoteContent.mock.calls.length;
+      await act(async () => { await jest.advanceTimersByTimeAsync(9000); });
+      expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore);
+      await act(async () => { await jest.advanceTimersByTimeAsync(1500); });
+      expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore + 1);
+      const storedSuggestions = await readStoredTagSuggestions(app);
+      expect(storedSuggestions.map(suggestion => suggestion.seenCount)).toEqual([1, 1]);
+      await act(async () => { await jest.advanceTimersByTimeAsync(20000); });
+      expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore + 1);
+      // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
+      await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("marks a suggestion whose best tag rates under 90 as a best guess with an outlined Apply", async () => {
