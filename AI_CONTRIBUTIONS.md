@@ -5,6 +5,38 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-23 — Suggested Actions widget, starting with tag suggestions
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/suggested-actions/tag-catalog.js` — Up to 200 tags applied to notes updated in the past 90 days, ranked by note count. Each tag carries the names of its five most recently updated notes. A child tag also counts toward its ancestors. The read is timed and logged.
+- `lib/dashboard/suggested-actions/tag-note-candidates.js` — Notes that qualify for suggestions:
+  - untagged notes created in the past 30 days that hold a task or 200+ characters; a note tagged only daily-jots counts as untagged unless it is today's jot
+  - task notes no task domain lists, unless they carry the auto-applied `todo` tag
+  - notes opened 50+ times this quarter (`app.getNoteOpenCounts`) that carry no more than one tag
+- `lib/dashboard/suggested-actions/tag-fit-rating.js` — One score question per tag on an 11-step 0–100 rubric. The rating is the expected value of the provider's probabilities when it returns them. Recommendations are the top tag plus up to 3 more rated 90+, and nothing when the top tag rates below 50. A parent loses 2 points for each child that outscored it, and is never offered alongside its own child. There is also a fast-model prompt for the generative fallback.
+- `lib/dashboard/suggested-actions/suggested-actions-store.js` — An archived "Dashboard Suggested Actions Data" note stores the catalog, rebuilt daily, and per-note suggestions as pending, applied or dismissed. Updates to it run one at a time.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js` — Loads suggestions, rating at most 4 new notes per load. Applies or dismisses a suggestion, and reads stored suggestions against fresh note handles. The dashboard and the widget share one load.
+- `lib/dashboard/suggested-actions/suggested-actions-interest.js` — Heuristics for `predictedInterestEm`:
+  - high: a 90+ tag for a note with no tag besides daily-jots, updated within 7 days, with tasks or 200+ characters
+  - medium: any other 90+ suggestion
+  - low: the best tag rates below 90
+  - none: no suggestion is waiting
+- `lib/dashboard/suggested-actions/suggested-actions-placement.js` — Places the widget right after Quarterly Goals (`planning`), or at the 2nd position when Goals is absent. Medium attention moves it 1 slot later and low 2. It is always 2×1, and left out when attention is "none".
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`, `lib/dashboard/styles/suggested-actions.scss` — The widget: a note link, the reason it was chosen, tag chips with ratings (the top tag preselected), and Apply / Dismiss buttons.
+- `lib/hooks/use-suggested-actions-interest.js` — Predicts attention from stored suggestions once per load. When it predicts none, it rates in the background 15s later.
+- `test/suggested-actions.test.js`, `test/suggested-actions-widget.test.js`
+**Files modified:**
+- `lib/dashboard/dashboard.jsx` — Registers the cell, places it each load, and leaves it out of the load tracker's expected ids.
+- `lib/dashboard/layout-profiles.js` — Registry entry.
+- `lib/util/task-util.js` — Exports `todayDailyJotNoteName` and gives it an optional date.
+- `lib/util/browser-dev-app.js` — `addNoteTag`, `getNoteOpenCounts` and `getTags` stubs.
+- `lib/plan-wizard/prospect-evidence.js` — Corrects the comment that said open counts are not exposed.
+
+**Task:** Add a "Suggested Actions" component for contextual recommendations. The first kind recommends tags for recent and frequently opened notes, rated by the decisions endpoint against the user's recent tags. The widget is placed according to how much attention the suggestions deserve.
+
+---
+
 ## 2026-12-01 — Proposed Agenda no longer shows "(e||[]).filter is not a function" when tasks can't be read
 
 **Model:** Claude Opus 5.5

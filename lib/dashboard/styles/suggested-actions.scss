@@ -1,0 +1,146 @@
+// Suggested Actions widget: a scrollable list of notes, each with its recommended tags as toggle chips and
+// Apply / Dismiss buttons.
+
+@use 'theme-tokens' as *;
+
+.widget-suggested-actions {
+  .widget-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .suggested-actions-message,
+  .suggested-actions-footer {
+    color: $color-text-muted;
+    font-size: $smaller-font-size;
+    padding: $sp-xs $sp-md;
+  }
+
+  .suggested-actions-footer {
+    flex-shrink: 0;
+    margin: 0;
+  }
+
+  .suggested-actions-list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: $sp-sm;
+    list-style: none;
+    margin: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 $sp-md $sp-xs;
+  }
+
+  .suggested-actions-item {
+    border-bottom: 1px solid $color-border;
+    display: flex;
+    flex-direction: column;
+    gap: $sp-xs;
+    padding-bottom: $sp-sm;
+
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+
+  .suggested-actions-heading {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: $sp-xs $sp-sm;
+  }
+
+  .suggested-actions-note-link {
+    background: none;
+    border: none;
+    color: $color-link;
+    cursor: pointer;
+    font-weight: 600;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 0;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  .suggested-actions-reason {
+    color: $color-text-muted;
+    font-size: $smaller-font-size;
+  }
+
+  .suggested-actions-tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $sp-xs;
+  }
+
+  .suggested-actions-tag-chip {
+    align-items: center;
+    border: 1px solid $color-border;
+    border-radius: $radius-lg;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: $smaller-font-size;
+    gap: $sp-xs;
+    padding: 2px $sp-sm;
+
+    input {
+      margin: 0;
+    }
+  }
+
+  .suggested-actions-tag-chip--selected {
+    background-color: $color-bg-primary;
+    border-color: $color-accent;
+  }
+
+  .suggested-actions-tag-rating {
+    color: $color-text-muted;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .suggested-actions-buttons {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: $sp-sm;
+  }
+
+  .suggested-actions-apply-button,
+  .suggested-actions-dismiss-button {
+    border-radius: $radius-sm;
+    cursor: pointer;
+    font-size: $smaller-font-size;
+    padding: 2px $sp-sm;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+  }
+
+  .suggested-actions-apply-button {
+    background-color: $color-accent;
+    border: 1px solid $color-accent;
+    color: $color-text-on-accent;
+  }
+
+  .suggested-actions-dismiss-button {
+    background: none;
+    border: 1px solid $color-border;
+    color: $color-text-secondary;
+  }
+
+  .suggested-actions-error {
+    color: $color-danger;
+    font-size: $smaller-font-size;
+  }
+}
