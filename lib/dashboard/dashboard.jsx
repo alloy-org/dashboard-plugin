@@ -244,9 +244,8 @@ const RecentNotesCell = createWidgetCell('recent-notes', RecentNotesWidget, ({ a
 const SharedNotesCell = createWidgetCell('shared-notes', SharedNotesWidget, ({ app, config, taskDomainUUID }) => ({
   app, gridHeightSize: Number(config?.gridHeightSize) || 1, taskDomainUUID,
 }));
-const SuggestedActionsCell = createWidgetCell('suggested-actions', SuggestedActionsWidget, ({ app, config,
-    suggestedActionsSuggestions }) => ({
-  app, gridHeightSize: Number(config?.gridHeightSize) || 1, initialSuggestions: suggestedActionsSuggestions,
+const SuggestedActionsCell = createWidgetCell('suggested-actions', SuggestedActionsWidget, ({ app, suggestedActionsSuggestions }) => ({
+  app, initialSuggestions: suggestedActionsSuggestions,
 }));
 const GraveyardCell = createWidgetCell('graveyard', GraveyardWidget, ({ app, config, taskDomainUUID }) => ({
   app, gridHeightSize: Number(config?.gridHeightSize) || 1, gridWidthSize: Number(config?.gridWidthSize) || 2, taskDomainUUID,

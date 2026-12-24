@@ -1,56 +1,65 @@
-// Suggested Actions widget: a scrollable list of notes, each with its recommended tags as toggle chips and
-// Apply / Dismiss buttons.
+// Suggested Actions widget: a paged list of notes, each row holding the note (name, opening, summary line), its
+// recommended tags as toggle chips, a two-line Apply button, and a dismiss ×. The row lays out by the widget's own
+// width: one line of four columns when full width, the note above its tags and button when narrower, and everything
+// stacked on a phone, where the header's count and Apply-all drop to a second line.
 
 @use 'theme-tokens' as *;
 
+$suggested-actions-medium-width: 760px;
+$suggested-actions-phone-width: 480px;
+
 .widget-suggested-actions {
+  container-type: inline-size;
+
   .widget-body {
     display: flex;
     flex-direction: column;
+    min-height: 0;
     overflow: hidden;
   }
 
-  .suggested-actions-message,
-  .suggested-actions-footer {
-    color: $color-text-muted;
-    font-size: $smaller-font-size;
-    padding: $sp-xs $sp-md;
+  .suggested-actions-apply-all {
+    font-weight: 700;
   }
 
-  .suggested-actions-footer {
-    flex-shrink: 0;
+  .suggested-actions-message {
+    color: $color-text-muted;
+    flex: 1;
+    font-size: $smaller-font-size;
     margin: 0;
   }
 
   .suggested-actions-list {
-    display: flex;
     flex: 1;
-    flex-direction: column;
-    gap: $sp-sm;
     list-style: none;
     margin: 0;
     min-height: 0;
-    overflow-y: auto;
-    padding: 0 $sp-md $sp-xs;
+    overflow: hidden;
+    padding: 0;
   }
 
   .suggested-actions-item {
+    align-items: center;
     border-bottom: 1px solid $color-border;
-    display: flex;
-    flex-direction: column;
-    gap: $sp-xs;
-    padding-bottom: $sp-sm;
+    column-gap: $sp-lg;
+    display: grid;
+    grid-template-areas: "note tags apply dismiss";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto auto;
+    padding: $sp-md 0;
+    row-gap: $sp-sm;
+
+    &:first-child {
+      padding-top: 0;
+    }
 
     &:last-child {
       border-bottom: none;
     }
   }
 
-  .suggested-actions-heading {
-    align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
-    gap: $sp-xs $sp-sm;
+  .suggested-actions-note {
+    grid-area: note;
+    min-width: 0;
   }
 
   .suggested-actions-note-link {
@@ -58,68 +67,131 @@
     border: none;
     color: $color-link;
     cursor: pointer;
-    font-weight: 600;
+    font-size: $default-font-size;
+    font-weight: 700;
     max-width: 100%;
     overflow: hidden;
     padding: 0;
     text-align: left;
+    text-decoration: underline;
     text-overflow: ellipsis;
+    text-underline-offset: 2px;
     white-space: nowrap;
-
-    &:hover {
-      text-decoration: underline;
-    }
   }
 
-  .suggested-actions-reason {
-    color: $color-text-muted;
+  .suggested-actions-excerpt {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    color: $color-text-secondary;
+    display: -webkit-box;
     font-size: $smaller-font-size;
+    line-height: 1.4;
+    margin: 2px 0 0;
+    overflow: hidden;
   }
 
-  .suggested-actions-tag-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: $sp-xs;
-  }
-
-  .suggested-actions-tag-chip {
-    align-items: center;
-    border: 1px solid $color-border;
-    border-radius: $radius-lg;
-    cursor: pointer;
-    display: inline-flex;
+  .suggested-actions-meta {
+    color: $color-text;
     font-size: $smaller-font-size;
-    gap: $sp-xs;
-    padding: 2px $sp-sm;
-
-    input {
-      margin: 0;
-    }
+    font-weight: 600;
+    margin: 2px 0 0;
   }
 
-  .suggested-actions-tag-chip--selected {
-    background-color: $color-bg-primary;
-    border-color: $color-accent;
-  }
-
-  .suggested-actions-tag-rating {
-    color: $color-text-muted;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .suggested-actions-buttons {
+  .suggested-actions-tag-list {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: $sp-sm;
+    grid-area: tags;
+    min-width: 0;
   }
 
-  .suggested-actions-apply-button,
-  .suggested-actions-dismiss-button {
+  .suggested-actions-tag-chip {
+    align-items: center;
+    background: $color-bg-card;
+    border: 1.5px solid $color-border;
     border-radius: $radius-sm;
+    color: $color-text-secondary;
     cursor: pointer;
+    display: inline-flex;
     font-size: $smaller-font-size;
-    padding: 2px $sp-sm;
+    gap: $sp-sm;
+    max-width: 100%;
+    padding: 5px $sp-sm;
+    position: relative;
+
+    &:focus-within {
+      outline: 2px solid $color-accent;
+      outline-offset: 2px;
+    }
+
+    strong {
+      color: $color-text;
+    }
+  }
+
+  .suggested-actions-tag-chip--selected {
+    background: color-mix(in srgb, $color-accent 10%, $color-bg-card);
+    border-color: $color-accent;
+  }
+
+  // The checkbox stays in the page for keyboards and screen readers; the mark beside it is what is seen.
+  .suggested-actions-tag-input {
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+    position: absolute;
+    width: 1px;
+  }
+
+  .suggested-actions-tag-mark {
+    align-items: center;
+    background: color-mix(in srgb, $color-accent 35%, transparent);
+    border-radius: 3px;
+    color: $color-text;
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    height: 16px;
+    justify-content: center;
+    width: 16px;
+  }
+
+  .suggested-actions-tag-chip--selected .suggested-actions-tag-mark {
+    background: $color-accent;
+    color: $color-text-on-accent;
+  }
+
+  .suggested-actions-tag-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-tag-rating {
+    background: color-mix(in srgb, $color-success 14%, transparent);
+    border-radius: 4px;
+    color: $color-success;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    padding: 1px 5px;
+  }
+
+  .suggested-actions-apply-button {
+    align-items: center;
+    background: $color-accent;
+    border: none;
+    border-radius: $radius-sm;
+    color: $color-text-on-accent;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    grid-area: apply;
+    line-height: 1.25;
+    min-width: 150px;
+    padding: $sp-sm $sp-lg;
 
     &:disabled {
       cursor: default;
@@ -127,20 +199,211 @@
     }
   }
 
-  .suggested-actions-apply-button {
-    background-color: $color-accent;
-    border: 1px solid $color-accent;
-    color: $color-text-on-accent;
+  .suggested-actions-apply-label {
+    font-size: $default-font-size;
+    font-weight: 700;
+  }
+
+  .suggested-actions-apply-detail {
+    font-size: $smaller-font-size;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-dismiss-button,
+  .suggested-actions-undo-button {
+    background: none;
+    border: none;
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
   }
 
   .suggested-actions-dismiss-button {
-    background: none;
-    border: 1px solid $color-border;
     color: $color-text-secondary;
+    font-size: 24px;
+    grid-area: dismiss;
+    line-height: 1;
+    padding: $sp-xs;
+
+    &:hover:not(:disabled) {
+      color: $color-text;
+    }
   }
 
   .suggested-actions-error {
     color: $color-danger;
     font-size: $smaller-font-size;
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .suggested-actions-item--applied {
+    grid-template-areas: "mark summary undo";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .suggested-actions-applied-mark {
+    align-items: center;
+    background: $color-success;
+    border-radius: $radius-sm;
+    color: $color-text-on-accent;
+    display: inline-flex;
+    font-weight: 700;
+    grid-area: mark;
+    height: 28px;
+    justify-content: center;
+    width: 28px;
+  }
+
+  .suggested-actions-applied-summary {
+    display: flex;
+    flex-direction: column;
+    grid-area: summary;
+    min-width: 0;
+  }
+
+  .suggested-actions-applied-name {
+    color: $color-text;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-applied-tags {
+    color: $color-text-secondary;
+    font-size: $smaller-font-size;
+  }
+
+  .suggested-actions-undo-button {
+    color: $color-link;
+    font-weight: 700;
+    grid-area: undo;
+    padding: $sp-xs $sp-md;
+
+    &:hover:not(:disabled) {
+      text-decoration: underline;
+    }
+  }
+
+  .suggested-actions-footer {
+    align-items: center;
+    border-top: 1px solid $color-border;
+    color: $color-text-muted;
+    display: flex;
+    flex-shrink: 0;
+    font-size: $smaller-font-size;
+    gap: $sp-sm;
+    margin-top: $sp-xs;
+    padding-top: $sp-xs;
+  }
+
+  .suggested-actions-footer-status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-refresh-button,
+  .suggested-actions-page-button {
+    background: none;
+    border: none;
+    color: $color-text-secondary;
+    cursor: pointer;
+    font-size: $smaller-font-size;
+    padding: 2px $sp-xs;
+
+    &:hover:not(:disabled) {
+      color: $color-text;
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.4;
+    }
+  }
+
+  .suggested-actions-pager {
+    align-items: center;
+    display: inline-flex;
+    gap: 2px;
+  }
+
+  .suggested-actions-page-button {
+    font-size: $default-font-size;
+    font-weight: 700;
+  }
+
+  .suggested-actions-page-label {
+    font-variant-numeric: tabular-nums;
+  }
+
+  // A single-column dashboard sizes each widget to its content, so the list grows with its rows instead of clipping
+  // them; with no overflow and no spare room, the page keeps its default size.
+  @include breakpoint($breakpoint-tablet) {
+    .widget-body,
+    .suggested-actions-list {
+      flex: none;
+      overflow: visible;
+    }
+  }
+
+  // Narrower than a full row: the note spans the top with the × at its right, the tags and Apply share the line below.
+  @container (max-width: #{$suggested-actions-medium-width}) {
+    .suggested-actions-item {
+      align-items: start;
+      grid-template-areas: "note note dismiss" "tags apply apply";
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+
+    .suggested-actions-apply-button {
+      align-self: center;
+    }
+  }
+
+  // Phone: everything stacks, each tag on its own line, and the header's count and Apply-all take a second line.
+  @container (max-width: #{$suggested-actions-phone-width}) {
+    &.widget .widget-header {
+      flex-wrap: wrap;
+      row-gap: $sp-sm;
+    }
+
+    &.widget .widget-header .widget-title {
+      display: contents;
+    }
+
+    .widget-title__label {
+      flex: 1 1 calc(100% - 64px);
+    }
+
+    .widget-title__subtitle {
+      flex: 1 1 auto;
+    }
+
+    .suggested-actions-item {
+      grid-template-areas: "note dismiss" "tags tags" "apply apply";
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .suggested-actions-note-link {
+      white-space: normal;
+    }
+
+    .suggested-actions-tag-list {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+
+    .suggested-actions-apply-button {
+      justify-self: stretch;
+      max-width: 28rem;
+    }
   }
 }

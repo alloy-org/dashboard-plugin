@@ -5,6 +5,30 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-23 — Suggested Actions redesign: full width, responsive rows, paging, dev suggestions
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/util/dev-suggested-actions-seed.js` — Tops the dev data note up to at least 7 waiting tag suggestions for the new sample notes, at browser dev app init.
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`, `lib/dashboard/styles/suggested-actions.scss` — Rebuilt to the design spec:
+  - rows show the note link, a two-line excerpt, and a summary line (tags · tasks · updated day)
+  - tag chips show the parent path, a bold leaf and a rating; the Apply button has two lines; there is a × to dismiss
+  - an applied row becomes a confirmation with Undo; the header shows the open count and "Apply all N shown"
+  - rows are paged, as many as the widget's height fits, re-measured when its width changes
+  - container queries switch the layout to one row (full width), two lines (narrow) and stacked (phone, where the header wraps)
+- `lib/dashboard/suggested-actions/suggested-actions-placement.js` — Always 4 wide, at the next grid row start, never before the 3rd widget. High goes under the Quarterly Goals row, medium two widgets lower (at least the 5th), low last.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js` — Stores a display excerpt and open-task count per rated note, adds `undoAppliedTags`, and reads up to 24 stored suggestions.
+- `lib/dashboard/suggested-actions/tag-fit-rating.js` — The rubric is now 10 steps (10–100). Jev rejects score questions with more than 10 criteria, so every decision-model rating had been failing with a 422.
+- `lib/util/dev-sample-notes.js` — Eight "suggested-actions-samples" notes with content.
+- `lib/util/browser-dev-app.js` — Seeds suggestions at init; adds a `removeNoteTag` stub.
+- `lib/dashboard/dashboard.jsx`, `lib/dashboard/layout-profiles.js` — Drops the unused height prop; 🏷️ icon, default width 4.
+- `test/suggested-actions.test.js`, `test/suggested-actions-widget.test.js` — Placement, row starts, excerpt and task count, apply/undo, paging with Apply-all, the summary line, and the dev seed.
+
+**Task:** Match the Suggested Actions design spec at every breakpoint, place the full-width widget no earlier than the 3rd element, page suggestions that don't fit, and give dev at least 7 suggestions.
+
+---
+
 ## 2026-12-23 — Suggested Actions widget, starting with tag suggestions
 
 **Model:** Claude Opus 5.5

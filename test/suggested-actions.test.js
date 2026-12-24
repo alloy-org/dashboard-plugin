@@ -5,8 +5,9 @@ import DecisionsResponse from "providers/decisions-response";
 import { DecisionsEndpoint } from "providers/decisions-endpoint";
 import { PREDICTED_INTEREST, predictedInterestEmFromSuggestion, predictedInterestEmFromSuggestions,
   suggestionsByInterest } from "dashboard/suggested-actions/suggested-actions-interest";
-import { componentsWithSuggestedActions } from "dashboard/suggested-actions/suggested-actions-placement";
-import { applySuggestedTags, loadTagSuggestions, noteExcerptFromContent } from "dashboard/suggested-actions/suggested-actions-service";
+import { componentsWithSuggestedActions, rowStartIndexesFromComponents } from "dashboard/suggested-actions/suggested-actions-placement";
+import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent,
+  openTaskCountFromContent } from "dashboard/suggested-actions/suggested-actions-service";
 import { SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
 import { lineageFromTag, tagCatalogFromNoteHandles } from "dashboard/suggested-actions/tag-catalog";
 import { hierarchyAdjustedRatings, recommendedTagsFromRatings, tagFitRatingFromResponse,
@@ -99,11 +100,11 @@ describe("tag-fit rating", () => {
   });
 
   it("reads a probability-weighted rating, a step rating, and a fast-model rating", () => {
-    const probabilities = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0.5];
+    const probabilities = [0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0.5];
     const decisionResponse = new DecisionsResponse({ answers: { tag_0: { probabilities, score: 10, type: "score" },
       tag_1: { score: 7, type: "score" } }, providerEm: "jev" });
     expect(tagFitRatingFromResponse(decisionResponse, "tag_0")).toBe(95);
-    expect(tagFitRatingFromResponse(decisionResponse, "tag_1")).toBe(70);
+    expect(tagFitRatingFromResponse(decisionResponse, "tag_1")).toBe(80);
     const generativeResponse = new DecisionsResponse({ answers: { tag_0: { score: 8, type: "score" } }, providerEm: "generative" });
     expect(tagFitRatingFromResponse(generativeResponse, "tag_0")).toBe(90);
   });
@@ -165,17 +166,24 @@ describe("attention and placement", () => {
     expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["high", "low"]);
   });
 
-  it("places the widget after Quarterly Goals, or from the 2nd position, deeper for less attention", () => {
-    const withGoals = ["agenda", "quotes", "planning", "mood", "calendar"].map(widgetId => ({ widgetId }));
-    const placedIds = interest => componentsWithSuggestedActions(withGoals, interest).map(component => component.widgetId);
-    expect(placedIds(PREDICTED_INTEREST.high)).toEqual(["agenda", "quotes", "planning", "suggested-actions", "mood", "calendar"]);
-    expect(placedIds(PREDICTED_INTEREST.low)).toEqual(["agenda", "quotes", "planning", "mood", "calendar", "suggested-actions"]);
+  it("places the full-width widget on a row start: under Quarterly Goals, two widgets lower, or last", () => {
+    const specLayout = ["planning", "agenda", "goal-coach", "day-sketch", "widget-5", "widget-6"].map(widgetId => ({ gridWidthSize: 2, widgetId }));
+    const placedIds = (components, interest) => componentsWithSuggestedActions(components, interest).map(component => component.widgetId);
+    expect(placedIds(specLayout, PREDICTED_INTEREST.high).indexOf("suggested-actions")).toBe(2);
+    expect(placedIds(specLayout, PREDICTED_INTEREST.medium).indexOf("suggested-actions")).toBe(4);
+    expect(placedIds(specLayout, PREDICTED_INTEREST.low).indexOf("suggested-actions")).toBe(6);
+    expect(componentsWithSuggestedActions(specLayout, PREDICTED_INTEREST.high)[2]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 4 });
+
+    const oneCellLayout = ["agenda", "quotes", "planning", "mood", "calendar"].map(widgetId => ({ widgetId }));
+    expect(placedIds(oneCellLayout, PREDICTED_INTEREST.high)).toEqual(["agenda", "quotes", "planning", "mood", "suggested-actions", "calendar"]);
     const withoutGoals = [{ widgetId: "agenda" }, { widgetId: "suggested-actions" }, { widgetId: "quotes" }, { widgetId: "mood" }];
-    const placed = componentsWithSuggestedActions(withoutGoals, PREDICTED_INTEREST.medium);
-    expect(placed.map(component => component.widgetId)).toEqual(["agenda", "quotes", "suggested-actions", "mood"]);
-    expect(placed[2]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 2 });
-    expect(componentsWithSuggestedActions(withoutGoals, PREDICTED_INTEREST.none).map(component => component.widgetId))
-      .toEqual(["agenda", "quotes", "mood"]);
+    expect(placedIds(withoutGoals, PREDICTED_INTEREST.high)).toEqual(["agenda", "quotes", "mood", "suggested-actions"]);
+    expect(placedIds(withoutGoals, PREDICTED_INTEREST.none)).toEqual(["agenda", "quotes", "mood"]);
+  });
+
+  it("finds where grid rows start, wrapping a widget too wide for the rest of its row", () => {
+    const components = [{ gridWidthSize: 3 }, { gridWidthSize: 2 }, { gridWidthSize: 2 }, { gridWidthSize: 4 }];
+    expect(rowStartIndexesFromComponents(components)).toEqual([0, 1, 3, 4]);
   });
 });
 
@@ -196,6 +204,7 @@ describe("loading and applying suggestions", () => {
     const loaded = await loadTagSuggestions(app, { candidateFinder, catalogReader, endpointFactory: async () => endpoint, now: NOW });
     expect(loaded.suggestions).toHaveLength(1);
     expect(loaded.suggestions[0].recommendations).toEqual([{ rating: 100, tag: "work/acme" }]);
+    expect(loaded.suggestions[0]).toMatchObject({ excerpt: "Draft the launch email", taskCount: 1 });
     expect(predictedInterestEmFromSuggestions(loaded.suggestions, { now: NOW })).toBe(PREDICTED_INTEREST.high);
 
     await applySuggestedTags(app, { noteUuid: "note-1", tags: ["work/acme"] });
@@ -211,5 +220,7 @@ describe("loading and applying suggestions", () => {
   it("reduces a note's opening to plain text", () => {
     const excerpt = noteExcerptFromContent("# Plan\n- [ ] Call [Dana](https://example.com) <!-- {\"uuid\":\"x\"} -->\n**Bold** idea");
     expect(excerpt).toBe("Plan Call Dana Bold idea");
+    expect(displayExcerptFromContent("# Plan\nCall Dana", "Plan")).toBe("Call Dana");
+    expect(openTaskCountFromContent("- [ ] One\n  - [ ] Two\n- [x] Done\n- Not a task")).toBe(2);
   });
 });
