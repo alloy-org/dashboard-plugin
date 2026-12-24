@@ -5,10 +5,14 @@
  * Prompt summary: "rename dashboard-config-popup to dashboard-layout-popup; add sizing tab for width and vertical tile count per component"
  */
 import { LAYOUT_PROFILES, getProfileById, sizingFromProfile } from "layout-profiles";
-import { useState, useRef } from "react";
+import { useLayoutEffect, useState, useRef } from "react";
 import { WIDGET_REGISTRY } from "dashboard/layout-profiles";
 import { snapDashboardAction } from "util/plausible";
 import "styles/dashboard-layout-popup.scss"
+
+// How long a moved row stays highlighted; must match the highlight animation in dashboard-layout-popup.scss.
+const MOVED_ROW_HIGHLIGHT_MILLISECONDS = 2000;
+const MOVED_ROW_CLASS_NAME = 'dashboard-layout-popup-row--moved';
 
 // ── Pure data helpers ─────────────────────────────────────────────────────────────────
 
@@ -74,6 +78,22 @@ function applyMove(renderedIds, hiddenIds, widgetId, direction) {
   return { renderedIds: next.slice(0, renderedIds.length), hiddenIds: next.slice(renderedIds.length) };
 }
 
+// ------------------------------------------------------------------------------------------
+// @desc Swap a rendered widget with its neighbor in the rendered list. Unlike applyMove, the widget never crosses
+//   into the hidden list, since the Sizing tab only lists rendered widgets.
+// @param {Array<string>} renderedIds - The rendered widget ids in dashboard order.
+// @param {string} widgetId - The widget to move.
+// @param {string} direction - 'up' to move toward the start of the list, 'down' toward the end.
+// @returns {Array<string>|null} The reordered rendered ids, or null when the widget is already at that end.
+function applyRenderedMove(renderedIds, widgetId, direction) {
+  const index = renderedIds.indexOf(widgetId);
+  const swapIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index === -1 || swapIndex < 0 || swapIndex >= renderedIds.length) return null;
+  const reorderedIds = [...renderedIds];
+  [reorderedIds[index], reorderedIds[swapIndex]] = [reorderedIds[swapIndex], reorderedIds[index]];
+  return reorderedIds;
+}
+
 function applyDropOnItem(renderedIds, hiddenIds, draggedId, targetId) {
   const newRendered = renderedIds.filter(id => id !== draggedId);
   const newHidden = hiddenIds.filter(id => id !== draggedId);
@@ -109,6 +129,7 @@ function LayoutItem({ widgetId, ctx }) {
   return (
     <div
       className={className}
+      data-widget-id={widgetId}
       draggable
       onDragStart={(e) => ctx.onDragStart(e, widgetId)}
       onDragEnd={ctx.onDragEnd}
@@ -128,7 +149,7 @@ function LayoutItem({ widgetId, ctx }) {
           disabled={idx === 0}
           title="Move up"
           aria-label={`Move ${widget.name} up`}
-          onClick={(e) => { e.stopPropagation(); ctx.onMove(widgetId, 'up'); }}
+          onClick={(e) => { e.stopPropagation(); ctx.onMove(widgetId, 'up', e.currentTarget); }}
         >↑</button>
         <button
           className="dashboard-layout-popup-arrow-button"
@@ -136,7 +157,7 @@ function LayoutItem({ widgetId, ctx }) {
           disabled={idx === combined.length - 1}
           title="Move down"
           aria-label={`Move ${widget.name} down`}
-          onClick={(e) => { e.stopPropagation(); ctx.onMove(widgetId, 'down'); }}
+          onClick={(e) => { e.stopPropagation(); ctx.onMove(widgetId, 'down', e.currentTarget); }}
         >↓</button>
       </div>
     </div>
@@ -176,10 +197,18 @@ function LayoutSection({ sectionId, label, icon, items, ctx }) {
 
 // ── Sizing tab render helpers ─────────────────────────────────────────────────────────
 
-// [Claude] Task: render per-widget width and vertical tile count controls
-// Prompt: "create a new tab that allows specifying the width and vertical tile count for each component"
-// Date: 2026-03-07 | Model: claude-4.6-opus-high-thinking
-function SizingItem({ widgetId, sizing, onSizingChange }) {
+// ------------------------------------------------------------------------------------------
+// @desc Render one rendered widget's row in the Sizing tab: its width and vertical tile selects, followed by up/down
+//   buttons that shift the widget within the rendered list.
+// @param {Object} props
+//   - {string} widgetId - The widget this row sizes.
+//   - {number} position - The widget's index in the rendered list.
+//   - {number} renderedCount - How many widgets are rendered, to disable "down" on the last row.
+//   - {Object} sizing - Map of widgetId to { gridWidthSize, gridHeightSize }.
+//   - {Function} onSizingChange - Called with (widgetId, field, value) when a select changes.
+//   - {Function} onMoveRendered - Called with (widgetId, direction, clickedButton) when an arrow button is clicked.
+// @returns {JSX.Element|null} The row, or null when the widget is not in the registry.
+function SizingItem({ widgetId, position, renderedCount, sizing, onSizingChange, onMoveRendered }) {
   const widget = getWidget(widgetId);
   if (!widget) return null;
   const currentWidth = sizing[widgetId]?.gridWidthSize ?? widget.defaultGridWidthSize ?? 1;
@@ -188,7 +217,7 @@ function SizingItem({ widgetId, sizing, onSizingChange }) {
   const maxHeight = widget.maxVerticalTiles || 2;
 
   return (
-    <div className="dashboard-layout-popup-sizing-item">
+    <div className="dashboard-layout-popup-sizing-item" data-widget-id={widgetId}>
       <div className="dashboard-layout-popup-sizing-item-header">
         <span className="dashboard-layout-popup-item-icon" aria-hidden="true">{widget.icon}</span>
         <span className="dashboard-layout-popup-item-name">{widget.name}</span>
@@ -219,8 +248,84 @@ function SizingItem({ widgetId, sizing, onSizingChange }) {
           </select>
         </div>
       </div>
+      <div className="dashboard-layout-popup-item-actions">
+        <button
+          className="dashboard-layout-popup-arrow-button"
+          type="button"
+          disabled={position === 0}
+          title="Move up"
+          aria-label={`Move ${widget.name} up`}
+          onClick={(e) => onMoveRendered(widgetId, 'up', e.currentTarget)}
+        >↑</button>
+        <button
+          className="dashboard-layout-popup-arrow-button"
+          type="button"
+          disabled={position === renderedCount - 1}
+          title="Move down"
+          aria-label={`Move ${widget.name} down`}
+          onClick={(e) => onMoveRendered(widgetId, 'down', e.currentTarget)}
+        >↓</button>
+      </div>
     </div>
   );
+}
+
+// ── Moved-row scroll anchoring and highlight ──────────────────────────────────────────
+
+// ------------------------------------------------------------------------------------------
+// @desc Keep a row moved by its arrow buttons under the user's cursor, and flash it. Before a move, the caller records
+//   where the clicked button sits on screen. After React re-renders the new order, the popup body scrolls by however
+//   far the button moved, so it lands back under the cursor and can be clicked again without moving the mouse. Near
+//   the ends of the list the body cannot scroll far enough, and the button moves as far as the scroll range allows.
+//   The moved row then gets a highlight that fades over two seconds, restarted on every click.
+// @param {Array<string>} orderedIds - Every widget id in list order; a change in it is what triggers the anchoring.
+// @returns {Object} { bodyRef, rememberMovedRow }:
+//   - {Object} bodyRef - Ref for the scrollable popup body.
+//   - {Function} rememberMovedRow - Call with (widgetId, clickedButton) just before applying a move.
+function useMovedRowAnchor(orderedIds) {
+  const bodyRef = useRef(null);
+  const pendingMoveRef = useRef(null);
+  const highlightTimerRef = useRef(null);
+  const orderKey = orderedIds.join('|');
+
+  const rememberMovedRow = (widgetId, clickedButton) => {
+    if (!clickedButton) return;
+    pendingMoveRef.current = { buttonTop: clickedButton.getBoundingClientRect().top, clickedButton, widgetId };
+  };
+
+  useLayoutEffect(() => {
+    const pendingMove = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    const body = bodyRef.current;
+    if (!pendingMove || !body) return;
+    const { buttonTop, clickedButton, widgetId } = pendingMove;
+    if (clickedButton.isConnected) {
+      body.scrollTop += clickedButton.getBoundingClientRect().top - buttonTop;
+    }
+    _restartMovedRowHighlight(body, widgetId, highlightTimerRef);
+  }, [orderKey]);
+
+  useLayoutEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
+
+  return { bodyRef, rememberMovedRow };
+}
+
+// ------------------------------------------------------------------------------------------
+// @desc Restart the fading highlight on a moved row. The class is removed and a reflow forced before it is re-added, so
+//   the animation plays from its start on every click instead of continuing the previous click's fade. Any other row
+//   still highlighted from an earlier move loses its highlight.
+// @param {HTMLElement} body - The popup body containing the rows.
+// @param {string} widgetId - The moved widget's id, as found on its row's data-widget-id.
+// @param {Object} highlightTimerRef - Ref holding the timeout that removes the class once the fade ends.
+function _restartMovedRowHighlight(body, widgetId, highlightTimerRef) {
+  body.querySelectorAll(`.${ MOVED_ROW_CLASS_NAME }`).forEach(row => row.classList.remove(MOVED_ROW_CLASS_NAME));
+  const movedRow = body.querySelector(`[data-widget-id="${ widgetId }"]`);
+  if (!movedRow) return;
+  void movedRow.offsetWidth;
+  movedRow.classList.add(MOVED_ROW_CLASS_NAME);
+  window.clearTimeout(highlightTimerRef.current);
+  highlightTimerRef.current = window.setTimeout(() => movedRow.classList.remove(MOVED_ROW_CLASS_NAME),
+    MOVED_ROW_HIGHLIGHT_MILLISECONDS);
 }
 
 // ── State and event-handling hook ─────────────────────────────────────────────────────
@@ -239,6 +344,7 @@ function useLayoutState(currentLayout, excludeWidgetIds) {
   const [dragOverSection, setDragOverSection] = useState(null);
   const dragItemRef = useRef(null);
   const [hasReset, setHasReset] = useState(false);
+  const { bodyRef, rememberMovedRow } = useMovedRowAnchor([...renderedIds, ...hiddenIds]);
 
   const clearDrag = () => {
     dragItemRef.current = null;
@@ -247,12 +353,20 @@ function useLayoutState(currentLayout, excludeWidgetIds) {
     setDragOverSection(null);
   };
 
-  const onMove = (widgetId, direction) => {
+  const onMove = (widgetId, direction, clickedButton) => {
     const result = applyMove(renderedIds, hiddenIds, widgetId, direction);
     if (result) {
+      rememberMovedRow(widgetId, clickedButton);
       _snapComponentMembershipChange(widgetId, renderedIds.includes(widgetId), result.renderedIds.includes(widgetId));
       setRenderedIds(result.renderedIds); setHiddenIds(result.hiddenIds);
     }
+  };
+
+  const onMoveRendered = (widgetId, direction, clickedButton) => {
+    const reorderedIds = applyRenderedMove(renderedIds, widgetId, direction);
+    if (!reorderedIds) return;
+    rememberMovedRow(widgetId, clickedButton);
+    setRenderedIds(reorderedIds);
   };
 
   const onDragStart = (e, widgetId) => {
@@ -327,8 +441,8 @@ function useLayoutState(currentLayout, excludeWidgetIds) {
   };
 
   return {
-    renderedIds, hiddenIds, sizing, draggingId, dragOverId, dragOverSection, hasReset,
-    onMove, onDragStart, onDragEnd, onDragOverItem, onDragOverSection,
+    bodyRef, renderedIds, hiddenIds, sizing, draggingId, dragOverId, dragOverSection, hasReset,
+    onMove, onMoveRendered, onDragStart, onDragEnd, onDragOverItem, onDragOverSection,
     onDragLeaveSection, onDropOnItem, onDropOnSection, onSizingChange, onReset,
   };
 }
@@ -343,10 +457,10 @@ function useLayoutState(currentLayout, excludeWidgetIds) {
 // [Claude claude-4.7-opus] Task: migrate DashboardLayoutPopup from createElement to JSX
 // Prompt: "translate this project to render components with JSX instead"
 export default function DashboardLayoutPopup({ currentLayout, excludeWidgetIds, onSave, onCancel, selectedLayoutProfile }) {
-  const [activeTab, setActiveTab] = useState('components');
+  const [activeTab, setActiveTab] = useState('sizing');
   const [selectedProfileId, setSelectedProfileId] = useState(selectedLayoutProfile || null);
   const ctx = useLayoutState(currentLayout, excludeWidgetIds);
-  const { renderedIds, hiddenIds, sizing, hasReset, onReset, onSizingChange } = ctx;
+  const { bodyRef, renderedIds, hiddenIds, sizing, hasReset, onReset, onSizingChange, onMoveRendered } = ctx;
 
   const bodyContent = activeTab === 'components' ? (
     <>
@@ -360,8 +474,9 @@ export default function DashboardLayoutPopup({ currentLayout, excludeWidgetIds, 
       </div>
     ) : (
       <div className="dashboard-layout-popup-sizing">
-        {renderedIds.map(id => (
-          <SizingItem key={id} widgetId={id} sizing={sizing} onSizingChange={onSizingChange} />
+        {renderedIds.map((id, position) => (
+          <SizingItem key={id} widgetId={id} position={position} renderedCount={renderedIds.length} sizing={sizing}
+            onSizingChange={onSizingChange} onMoveRendered={onMoveRendered} />
         ))}
       </div>
     )
@@ -399,7 +514,7 @@ export default function DashboardLayoutPopup({ currentLayout, excludeWidgetIds, 
             >Sizing</button>
           </div>
         </div>
-        <div className="config-popup-body dashboard-layout-popup-body">{bodyContent}</div>
+        <div className="config-popup-body dashboard-layout-popup-body" ref={bodyRef}>{bodyContent}</div>
         <div className="config-popup-actions">
           <button className="config-popup-link" type="button" onClick={() => onReset(selectedProfileId)}>Reset to defaults</button>
           <button className="config-popup-btn config-popup-btn--cancel" type="button" onClick={onCancel}>Cancel</button>

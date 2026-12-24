@@ -206,6 +206,23 @@
     }
   }
 
+  // ── Moved-row highlight: set by the arrow buttons, restarted on each click, fades over 2s ──
+
+  .dashboard-layout-popup-row--moved {
+    animation: dashboard-layout-popup-moved-row-fade 2s ease-out;
+  }
+
+  @keyframes dashboard-layout-popup-moved-row-fade {
+    0%, 25% {
+      background: $color-blue-light;
+      box-shadow: 0 0 0 2px $color-accent;
+    }
+    100% {
+      background: $color-bg-page;
+      box-shadow: 0 0 0 2px transparent;
+    }
+  }
+
   // ── Empty state ───────────────────────────────────────────────────────────────────────
 
   .dashboard-layout-popup-empty {

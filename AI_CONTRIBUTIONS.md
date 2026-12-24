@@ -5,6 +5,17 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Dashboard Layout popup opens on Sizing, with up/down reorder buttons that keep the row under the cursor
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/dashboard-layout-popup.jsx` — The popup opens on the Sizing tab. Each Sizing row ends with up/down buttons that move the widget within the rendered list (`applyRenderedMove`, `onMoveRendered`), never into the hidden list.
+  `useMovedRowAnchor` scrolls the popup body after each arrow move (on both tabs) by however far the clicked button moved, so it stays under the cursor for repeated clicks, and restarts a 2-second highlight on the moved row (`_restartMovedRowHighlight`).
+- `lib/dashboard/styles/dashboard-layout-popup.scss` — `.dashboard-layout-popup-row--moved` and its fade animation.
+- `test/app.test.js` — Tests that the popup opens on Sizing, the end buttons are disabled, a down click swaps the first two rows, the moved row is highlighted, the body scrolls by the button's shift, and Save reorders the grid.
+
+---
+
 ## 2026-12-24 — Suggested Actions: hover relevance, generally recommended new tags, shared header colors
 
 **Model:** Claude Opus 5.5

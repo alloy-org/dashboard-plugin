@@ -625,6 +625,76 @@ describe('DashboardApp', () => {
       expect(updatedPlanningWidget.className).toContain('horizontal-3-cell');
       expect(updatedPlanningWidget.className).toContain('vertical-2-cell');
     });
+
+    // ------------------------------------------------------------------------------------------
+    // @desc The popup opens on the Sizing tab, and each Sizing row's arrow buttons move it within the rendered list.
+    it('opens on the Sizing tab and reorders rows with the up/down buttons', async () => {
+      await mountDashboard(container, root, mockApp);
+
+      const layoutBtn = Array.from(container.querySelectorAll('.dashboard-configure-button'))
+        .find(btn => btn.textContent.includes('Layout'));
+      await act(async () => { layoutBtn.click(); });
+      await flushAsync();
+
+      const activeTab = container.querySelector('.dashboard-layout-popup-tab.active');
+      expect(activeTab.textContent).toBe('Sizing');
+
+      const sizingRowNames = () => Array.from(container.querySelectorAll('.dashboard-layout-popup-sizing-item'))
+        .map(item => item.querySelector('.dashboard-layout-popup-item-name').textContent);
+      const initialNames = sizingRowNames();
+      expect(initialNames.length).toBeGreaterThan(1);
+
+      const sizingRows = container.querySelectorAll('.dashboard-layout-popup-sizing-item');
+      const [firstUpButton, firstDownButton] = sizingRows[0].querySelectorAll('.dashboard-layout-popup-arrow-button');
+      const lastDownButton = sizingRows[sizingRows.length - 1].querySelectorAll('.dashboard-layout-popup-arrow-button')[1];
+      expect(firstUpButton.disabled).toBe(true);
+      expect(lastDownButton.disabled).toBe(true);
+
+      await act(async () => { firstDownButton.click(); });
+      await flushAsync();
+
+      const reorderedNames = sizingRowNames();
+      expect(reorderedNames[0]).toBe(initialNames[1]);
+      expect(reorderedNames[1]).toBe(initialNames[0]);
+      expect(reorderedNames.length).toBe(initialNames.length);
+    });
+
+    // ------------------------------------------------------------------------------------------
+    // @desc Saving after an arrow move reorders the grid, and the moved row is highlighted and kept under the cursor.
+    it('reorders the grid on save, highlights the moved row, and scrolls by how far the clicked button moved', async () => {
+      await mountDashboard(container, root, mockApp);
+      const gridOrder = () => Array.from(container.querySelectorAll('.dashboard-grid .grid-cell[data-widget-id]'))
+        .map(cell => cell.getAttribute('data-widget-id'));
+      const initialGridOrder = gridOrder();
+
+      const layoutBtn = Array.from(container.querySelectorAll('.dashboard-configure-button'))
+        .find(btn => btn.textContent.includes('Layout'));
+      await act(async () => { layoutBtn.click(); });
+      await flushAsync();
+
+      const firstRow = container.querySelectorAll('.dashboard-layout-popup-sizing-item')[0];
+      const movedWidgetId = firstRow.getAttribute('data-widget-id');
+      const downButton = firstRow.querySelectorAll('.dashboard-layout-popup-arrow-button')[1];
+      let buttonTop = 100;
+      downButton.getBoundingClientRect = () => ({ top: buttonTop });
+      const popupBody = container.querySelector('.dashboard-layout-popup-body');
+      popupBody.scrollTop = 0;
+      await act(async () => { buttonTop = 100; downButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); buttonTop = 160; });
+      await flushAsync();
+
+      const movedRow = container.querySelector(`.dashboard-layout-popup-sizing-item[data-widget-id="${ movedWidgetId }"]`);
+      expect(movedRow.classList.contains('dashboard-layout-popup-row--moved')).toBe(true);
+      expect(popupBody.scrollTop).toBe(60);
+
+      const saveBtn = Array.from(container.querySelectorAll('.config-popup-btn--submit'))
+        .find(btn => btn.textContent.includes('Save Layout'));
+      await act(async () => { saveBtn.click(); });
+      await flushAsync();
+
+      const savedGridOrder = gridOrder();
+      expect(savedGridOrder[0]).toBe(initialGridOrder[1]);
+      expect(savedGridOrder[1]).toBe(initialGridOrder[0]);
+    });
   });
 
   // ------------------------------------------------
