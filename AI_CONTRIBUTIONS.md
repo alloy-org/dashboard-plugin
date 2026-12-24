@@ -5,6 +5,28 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-23 — Suggested Actions palette bands, best guesses, numbered pager
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/styles/theme-tokens.scss`, `theme-light.scss`, `theme-dark.scss` — Seven tokens for more of the host palette:
+  - fills: banner (`--color-background-header`), lowest action tint, alternate action, medium element, code
+  - the strongest border, and text on the banner
+  - a `$font-monospace` stack
+- `lib/dashboard/styles/suggested-actions.scss` — Restyled to the retro-light designs:
+  - a dark banner header, a tinted count band, rows in alternating fills, and a footer band
+  - monospace chips with an orange check or a tinted #, and monospace tag names on the Apply button
+  - an outlined Apply for a best guess
+  - a large numbered pager (44px targets) with the shown range at the left; on a phone, a pager with four or more pages shows only chevrons
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`:
+  - the count and Apply-all move into a band in the body ("N notes with a possible tag" when every open row is a best guess), and Refresh moves there too
+  - a note's existing tags show as code chips beside its name
+  - the line under each note depends on why it was chosen: no tags with its tasks or characters, opened N times in 3 months, or N tasks outside your task domains
+  - a best guess (top rating under 90) reads "74 · best guess"
+  - the footer shows "1–3 of N" with Previous, page numbers (elided past five, by the exported `pagerEntries`) and Next
+- `lib/util/dev-suggested-actions-seed.js` — One seeded note is now chosen for tasks outside the task domains.
+- `test/suggested-actions-widget.test.js` — Covers the meta lines for each reason, best guesses, the range label and current page, and `pagerEntries`.
+
 ## 2026-12-23 — Suggested Actions redesign: full width, responsive rows, paging, dev suggestions
 
 **Model:** Claude Opus 5.5

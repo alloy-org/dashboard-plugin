@@ -1,21 +1,24 @@
 // Suggested Actions: contextual recommendations the user can act on in one click. Its first kind suggests tags for
 // recently created, untagged, out-of-domain, or frequently opened notes, rated against the tags the user already
-// files recent notes under. Each row shows a note, the tags that fit it as toggles with the best one selected, and an
-// Apply button; an applied row stays in place with an Undo until the next load. Rows are paged, as many to a page as
-// the widget's height fits.
+// files recent notes under. A band under the header counts the notes and applies every row shown. Each row shows a
+// note with the tags it already has, the tags that fit it as toggles with the best one selected, and an Apply button;
+// an applied row stays in place with an Undo until the next load. Rows are paged, as many to a page as the widget's
+// height fits, with numbered pages in the footer.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
 import "dashboard/styles/suggested-actions.scss";
 import { suggestionsByInterest } from "dashboard/suggested-actions/suggested-actions-interest";
 import { applySuggestedTags, dismissTagSuggestion, loadTagSuggestionsOnce,
   undoAppliedTags } from "dashboard/suggested-actions/suggested-actions-service";
+import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
 import WidgetWrapper from "dashboard/widget-wrapper";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { logIfEnabled } from "util/log";
 
+// Page numbers the pager shows at most before it elides the ones far from the current page.
+const MAXIMUM_PAGE_NUMBERS_SHOWN = 5;
 // Rows on a page before the widget has measured how many fit, and on a phone, where the widget grows to its content.
 export const DEFAULT_PAGE_SIZE = 3;
-const DAILY_JOTS_TAG = "daily-jots";
 const DAY_MILLISECONDS = 86400000;
 const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
@@ -35,7 +38,7 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
   const { selectedTagsFor, toggleTag } = useSelectedTags(reloadCount);
   const statusFor = suggestion => noteStates[suggestion.noteUuid]?.status || null;
   const visibleSuggestions = orderedSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.dismissed);
-  const openCount = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied).length;
+  const openSuggestions = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied);
   const listRef = useRef(null);
   const pageSize = useFittingPageSize(listRef, visibleSuggestions.length);
   const [pageIndex, setPageIndex] = useState(0);
@@ -64,14 +67,14 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
     for (const suggestion of shownOpenSuggestions) await applySuggestion(suggestion);
   };
 
-  const headerActions = shownOpenSuggestions.length >= 2 ? (
-    <button className="widget-header-action suggested-actions-apply-all" onClick={applyAllShown} type="button">
-      {`Apply all ${ shownOpenSuggestions.length } shown`}
-    </button>
-  ) : null;
-  const subtitle = result && openCount ? `${ openCount } note${ openCount === 1 ? "" : "s" } could use a tag` : "";
+  const refresh = () => setReloadCount(count => count + 1);
   return (
-    <WidgetWrapper headerActions={headerActions} subtitle={subtitle} widgetId="suggested-actions">
+    <WidgetWrapper subtitle="" widgetId="suggested-actions">
+      {result ? (
+        <SuggestedActionsSummary applyAllCount={shownOpenSuggestions.length >= 2 ? shownOpenSuggestions.length : 0}
+          isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} onApplyAll={applyAllShown}
+          onRefresh={refresh} openCount={openSuggestions.length} />
+      ) : null}
       {error || result === null || !visibleSuggestions.length ? (
         <SuggestedActionsMessage error={error} progress={progress} result={result} />
       ) : (
@@ -84,30 +87,114 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
         </ul>
       )}
       {result ? (
-        <SuggestedActionsFooter onPageChange={setPageIndex} onRefresh={() => setReloadCount(count => count + 1)}
-          pageCount={pageCount} pageIndex={shownPageIndex} result={result} />
+        <SuggestedActionsFooter itemCount={visibleSuggestions.length} onPageChange={setPageIndex} pageCount={pageCount}
+          pageIndex={shownPageIndex} pageSize={pageSize} result={result} />
       ) : null}
     </WidgetWrapper>
   );
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The line under a note's name: its tags, its open tasks, how often it was opened when that is why it was
-//   chosen, and when it was last updated.
-// @param {object} suggestion - { hasTasks, noteTags, noteUpdatedAt, openCount, reasons, taskCount }.
+// @desc The pages the pager names, as zero-based indexes, with null where a run of pages is elided. Up to
+//   MAXIMUM_PAGE_NUMBERS_SHOWN pages are all named; past that the first, the last, and the current page with its
+//   neighbors are.
+// @param {number} pageIndex - The current page, from 0.
+// @param {number} pageCount - Pages there are.
+// @returns {Array<number|null>} Such as [0, null, 4, 5, 6, null, 9].
+export function pagerEntries(pageIndex, pageCount) {
+  const allIndexes = Array.from({ length: pageCount }, (_unused, index) => index);
+  if (pageCount <= MAXIMUM_PAGE_NUMBERS_SHOWN) return allIndexes;
+  const namedIndexes = allIndexes.filter(index => index === 0 || index === pageCount - 1 || Math.abs(index - pageIndex) <= 1);
+  const entries = [];
+  namedIndexes.forEach((index, position) => {
+    const previousIndex = namedIndexes[position - 1];
+    if (position > 0 && index - previousIndex === 2) entries.push(previousIndex + 1);
+    else if (position > 0 && index - previousIndex > 2) entries.push(null);
+    entries.push(index);
+  });
+  return entries;
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The line under a note's opening, saying why it was chosen. A note chosen as untagged (or chosen for no
+//   recorded reason) reads "No tags" when it has none (the tags it has sit beside its name), then its open tasks or,
+//   without tasks, its length, then when it was last updated. Otherwise a frequently opened note reads how often it was
+//   opened, and a note with tasks outside every task domain reads how many.
+// @param {object} suggestion - { contentLength, hasTasks, noteTags, noteUpdatedAt, openCount, reasons, taskCount }.
 // @param {Date} [now=new Date()] - The time "today" is measured from.
 // @returns {string} Parts joined with " · ".
 export function suggestionMetaText(suggestion, now = new Date()) {
-  const noteTags = suggestion.noteTags || [];
-  const subjectTags = noteTags.filter(tag => tag !== DAILY_JOTS_TAG && !tag.startsWith(`${ DAILY_JOTS_TAG }/`));
-  const tagText = noteTags.length === 0 ? "No tags" : subjectTags.length === 0 ? "Only daily-jots" : `Tagged ${ subjectTags.join(", ") }`;
-  const parts = [tagText];
-  if (suggestion.taskCount > 0) parts.push(`${ suggestion.taskCount } task${ suggestion.taskCount === 1 ? "" : "s" }`);
-  else if (suggestion.taskCount == null && suggestion.hasTasks) parts.push("has tasks");
-  if ((suggestion.reasons || []).includes(CANDIDATE_REASON.frequentlyOpened)) parts.push(`opened ${ suggestion.openCount ?? "50+" }× this quarter`);
+  const reasons = suggestion.reasons || [];
+  const taskCount = suggestion.taskCount;
+  const tasksText = taskCount > 0 ? `${ taskCount } task${ taskCount === 1 ? "" : "s" }` : taskCount == null && suggestion.hasTasks ? "has tasks" : "";
+  if (!reasons.includes(CANDIDATE_REASON.untagged)) {
+    if (reasons.includes(CANDIDATE_REASON.frequentlyOpened)) return `Opened ${ suggestion.openCount ?? "50+" } times in 3 months`;
+    if (reasons.includes(CANDIDATE_REASON.outsideTaskDomain)) return `${ tasksText || "Tasks" } outside your task domains`;
+  }
+  const parts = (suggestion.noteTags || []).length ? [] : ["No tags"];
+  if (tasksText) parts.push(tasksText);
+  else if (suggestion.contentLength > 0) parts.push(`${ suggestion.contentLength.toLocaleString() } characters`);
   const updatedText = _updatedText(suggestion.noteUpdatedAt, now);
   if (updatedText) parts.push(updatedText);
   return parts.join(" · ");
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc A chevron for the pager's Previous or Next button, drawn in the button's text color.
+// @param {object} props - { direction }: "previous" or "next".
+// @returns {JSX.Element} The icon.
+function PagerChevron({ direction }) {
+  const points = direction === "previous" ? "15 5 8 12 15 19" : "9 5 16 12 9 19";
+  return (
+    <svg aria-hidden="true" className="suggested-actions-page-chevron" fill="none" height="22" stroke="currentColor"
+      strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" viewBox="0 0 24 24" width="22">
+      <polyline points={points} />
+    </svg>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The bar under the list: what is still to rate or failed, and, when there is more than one page, the rows
+//   shown out of all of them ("1–3 of 5"), Previous, the page numbers with the current one filled, and Next. Renders
+//   nothing when it has neither.
+// @param {object} props - { itemCount, onPageChange, pageCount, pageIndex, pageSize, result }.
+// @returns {JSX.Element|null} The footer.
+function SuggestedActionsFooter({ itemCount, onPageChange, pageCount, pageIndex, pageSize, result }) {
+  const statusParts = [];
+  if (result.unratedCount > 0) statusParts.push(`${ result.unratedCount } more note${ result.unratedCount === 1 ? "" : "s" } to rate on refresh.`);
+  if (result.ratingError) statusParts.push(`Rating stopped: ${ result.ratingError }`);
+  const statusText = statusParts.join(" ");
+  if (!statusText && pageCount <= 1) return null;
+  const firstShown = pageIndex * pageSize + 1;
+  const lastShown = Math.min(itemCount, firstShown + pageSize - 1);
+  const rangeText = firstShown === lastShown ? `${ firstShown } of ${ itemCount }` : `${ firstShown }–${ lastShown } of ${ itemCount }`;
+  return (
+    <div className="suggested-actions-footer">
+      {statusText ? <p className="suggested-actions-footer-status" title={statusText}>{statusText}</p> : null}
+      {pageCount > 1 ? <span className="suggested-actions-page-range">{rangeText}</span> : null}
+      {pageCount > 1 ? (
+        <nav aria-label="Suggestion pages" className="suggested-actions-pager">
+          <button aria-label="Previous page" className="suggested-actions-page-step" disabled={pageIndex === 0}
+            onClick={() => onPageChange(pageIndex - 1)} type="button">
+            <PagerChevron direction="previous" /><span className="suggested-actions-page-step-label">Previous</span>
+          </button>
+          <span className="suggested-actions-page-numbers">
+            {pagerEntries(pageIndex, pageCount).map((entry, entryIndex) => (entry === null ? (
+              <span aria-hidden="true" className="suggested-actions-page-gap" key={`gap-${ entryIndex }`}>…</span>
+            ) : (
+              <button aria-current={entry === pageIndex ? "page" : undefined} aria-label={`Page ${ entry + 1 }`}
+                className={`suggested-actions-page-number${ entry === pageIndex ? " suggested-actions-page-number--current" : "" }`}
+                key={entry} onClick={() => onPageChange(entry)} type="button">{entry + 1}</button>
+            )))}
+          </span>
+          <button aria-label="Next page" className="suggested-actions-page-step" disabled={pageIndex >= pageCount - 1}
+            onClick={() => onPageChange(pageIndex + 1)} type="button">
+            <span className="suggested-actions-page-step-label">Next</span><PagerChevron direction="next" />
+          </button>
+        </nav>
+      ) : null}
+    </div>
+  );
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -125,38 +212,51 @@ function SuggestedActionsMessage({ error, progress, result }) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The bar under the list: what is still to rate or failed, a Refresh button, and the pager when there is more
-//   than one page.
-// @param {object} props - { onPageChange, onRefresh, pageCount, pageIndex, result }.
-// @returns {JSX.Element} The footer.
-function SuggestedActionsFooter({ onPageChange, onRefresh, pageCount, pageIndex, result }) {
-  const statusParts = [];
-  if (result.unratedCount > 0) statusParts.push(`${ result.unratedCount } more note${ result.unratedCount === 1 ? "" : "s" } to rate on refresh.`);
-  if (result.ratingError) statusParts.push(`Rating stopped: ${ result.ratingError }`);
+// @desc The band under the header: how many notes could use a tag, or have only a possible one when every open
+//   suggestion is a best guess, a Refresh button, and Apply all for the rows on this page when two or more are open.
+// @param {object} props - { applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount }: applyAllCount is 0 to
+//   hide Apply all.
+// @returns {JSX.Element} The band.
+function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount }) {
+  const notesText = `${ openCount } note${ openCount === 1 ? "" : "s" }`;
+  const countText = !openCount ? "No notes waiting for a tag" : isBestGuessOnly ? `${ notesText } with a possible tag` : `${ notesText } could use a tag`;
   return (
-    <div className="suggested-actions-footer">
-      <span className="suggested-actions-footer-status" title={statusParts.join(" ")}>{statusParts.join(" ")}</span>
-      <button className="suggested-actions-refresh-button" onClick={onRefresh} title="Look for more suggestions" type="button">↻ Refresh</button>
-      {pageCount > 1 ? (
-        <nav aria-label="Suggestion pages" className="suggested-actions-pager">
-          <button aria-label="Previous page" className="suggested-actions-page-button" disabled={pageIndex === 0}
-            onClick={() => onPageChange(pageIndex - 1)} type="button">‹</button>
-          <span className="suggested-actions-page-label">{`${ pageIndex + 1 } of ${ pageCount }`}</span>
-          <button aria-label="Next page" className="suggested-actions-page-button" disabled={pageIndex >= pageCount - 1}
-            onClick={() => onPageChange(pageIndex + 1)} type="button">›</button>
-        </nav>
+    <div className="suggested-actions-summary">
+      <span className="suggested-actions-summary-count">{countText}</span>
+      <button aria-label="Refresh suggestions" className="suggested-actions-refresh-button" onClick={onRefresh}
+        title="Look for more suggestions" type="button">↻</button>
+      {applyAllCount ? (
+        <button className="suggested-actions-apply-all" onClick={onApplyAll} type="button">{`Apply all ${ applyAllCount } shown`}</button>
       ) : null}
     </div>
   );
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc One note's suggestion: the note with its opening and a summary line, its recommended tags as toggles, Apply,
+// @desc A recommended tag as a toggle: a check when selected and a # otherwise, the tag's parents in regular weight
+//   and its own name in bold, then its fit rating, marked as a best guess when no tag fit the note well.
+// @param {object} props - { isBestGuess, isDisabled, isSelected, onToggle, rating, tag }.
+// @returns {JSX.Element} The chip.
+function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, rating, tag }) {
+  const { leaf, parentPath } = _tagParts(tag);
+  return (
+    <label className={`suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }`}
+      title={`${ tag }: fit rating ${ rating } of 100`}>
+      <input checked={isSelected} className="suggested-actions-tag-input" disabled={isDisabled} onChange={onToggle} type="checkbox" />
+      <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : "#"}</span>
+      <span className="suggested-actions-tag-name">{parentPath}<strong>{leaf}</strong></span>
+      <span className="suggested-actions-tag-rating">{isBestGuess ? `${ rating } · best guess` : rating}</span>
+    </label>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc One note's suggestion: the note's name with the tags it has, its opening and a summary line, its recommended tags as toggles, Apply,
 //   and Dismiss. Once applied, the row becomes a confirmation with Undo.
 // @param {object} props - { app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
 // @returns {JSX.Element} The list item.
 function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }) {
-  const { excerpt, noteName, noteUuid, recommendations } = suggestion;
+  const { excerpt, noteName, noteTags = [], noteUuid, recommendations } = suggestion;
   const status = noteState?.status || null;
   const isBusy = BUSY_STATUSES.has(status);
   const errorText = noteState?.error ? <p className="suggested-actions-error">{noteState.error}</p> : null;
@@ -167,7 +267,9 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
         <span aria-hidden="true" className="suggested-actions-applied-mark">✓</span>
         <div className="suggested-actions-applied-summary">
           <strong className="suggested-actions-applied-name">{noteName}</strong>
-          <span className="suggested-actions-applied-tags">{`Tagged ${ appliedTags.join(", ") }`}</span>
+          <span className="suggested-actions-applied-tags">
+            Tagged {appliedTags.map(tag => <code className="suggested-actions-note-tag" key={tag}>{tag}</code>)}
+          </span>
         </div>
         <button className="suggested-actions-undo-button" disabled={isBusy} onClick={() => onUndo(suggestion, appliedTags)} type="button">
           {status === NOTE_STATUS.undoing ? "Undoing…" : "Undo"}</button>
@@ -176,24 +278,29 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
     );
   }
   const orderedTags = _orderedSelectedTags(suggestion, selectedTags);
+  const isBestGuess = _isBestGuess(suggestion);
   const leafNames = orderedTags.map(tag => _tagParts(tag).leaf);
-  const applyDetail = leafNames.length > 1 ? `${ leafNames[0] } +${ leafNames.length - 1 }` : leafNames[0] || "Choose a tag";
-  const applyLabel = status === NOTE_STATUS.applying ? "Tagging…" : orderedTags.length > 1 ? `Apply ${ orderedTags.length } tags` : "Apply tag";
+  const applyDetail = leafNames.length > 1 ? `${ leafNames[0] } +${ leafNames.length - 1 }` : leafNames[0] || "to apply";
+  const tagCountLabel = orderedTags.length > 1 ? `Apply ${ orderedTags.length } tags` : orderedTags.length ? "Apply tag" : "Pick a tag";
+  const applyLabel = status === NOTE_STATUS.applying ? "Tagging…" : tagCountLabel;
   return (
     <li className="suggested-actions-item">
       <div className="suggested-actions-note">
-        <button className="suggested-actions-note-link" onClick={() => app.navigate(`https://www.amplenote.com/notes/${ noteUuid }`)}
-          title={`Open "${ noteName }"`} type="button">{noteName}</button>
+        <div className="suggested-actions-note-heading">
+          <button className="suggested-actions-note-link" onClick={() => app.navigate(`https://www.amplenote.com/notes/${ noteUuid }`)}
+            title={`Open "${ noteName }"`} type="button">{noteName}</button>
+          {noteTags.map(tag => <code className="suggested-actions-note-tag" key={tag}>{tag}</code>)}
+        </div>
         {excerpt ? <p className="suggested-actions-excerpt">{excerpt}</p> : null}
         <p className="suggested-actions-meta">{suggestionMetaText(suggestion)}</p>
       </div>
       <div aria-label={`Tags for ${ noteName }`} className="suggested-actions-tag-list" role="group">
         {recommendations.map(({ rating, tag }) => (
-          <TagChip isDisabled={isBusy} isSelected={selectedTags.has(tag)} key={tag} onToggle={() => onToggleTag(suggestion, tag)}
-            rating={rating} tag={tag} />
+          <TagChip isBestGuess={isBestGuess} isDisabled={isBusy} isSelected={selectedTags.has(tag)} key={tag}
+            onToggle={() => onToggleTag(suggestion, tag)} rating={rating} tag={tag} />
         ))}
       </div>
-      <button className="suggested-actions-apply-button" disabled={isBusy || !orderedTags.length} onClick={() => onApply(suggestion)}
+      <button className={`suggested-actions-apply-button${ isBestGuess ? " suggested-actions-apply-button--tentative" : "" }`} disabled={isBusy || !orderedTags.length} onClick={() => onApply(suggestion)}
         type="button">
         <span className="suggested-actions-apply-label">{applyLabel}</span>
         <span className="suggested-actions-apply-detail">{applyDetail}</span>
@@ -202,24 +309,6 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
         onClick={() => onDismiss(suggestion)} title="Don't suggest tags for this note again" type="button">×</button>
       {errorText}
     </li>
-  );
-}
-
-// ----------------------------------------------------------------------------------------------
-// @desc A recommended tag as a toggle: a check when selected and a # otherwise, the tag's parents in regular weight
-//   and its own name in bold, then its fit rating.
-// @param {object} props - { isDisabled, isSelected, onToggle, rating, tag }.
-// @returns {JSX.Element} The chip.
-function TagChip({ isDisabled, isSelected, onToggle, rating, tag }) {
-  const { leaf, parentPath } = _tagParts(tag);
-  return (
-    <label className={`suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }`}
-      title={`${ tag }: fit rating ${ rating } of 100`}>
-      <input checked={isSelected} className="suggested-actions-tag-input" disabled={isDisabled} onChange={onToggle} type="checkbox" />
-      <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : "#"}</span>
-      <span className="suggested-actions-tag-name">{parentPath}<strong>{leaf}</strong></span>
-      <span className="suggested-actions-tag-rating">{rating}</span>
-    </label>
   );
 }
 
@@ -363,6 +452,16 @@ function _defaultSelectedTags(suggestion) {
 // @returns {object} A result in loadTagSuggestions' shape.
 function _initialResult(suggestions) {
   return { providerMissing: false, ratingError: null, suggestions, unratedCount: 0 };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Whether a suggestion is only a best guess: its best tag rates below the rating extra tags must reach, so the
+//   widget offers that one tag alone and asks for a second look before applying it.
+// @param {object} suggestion - { recommendations }, best first.
+// @returns {boolean} True when the best rating is under ADDITIONAL_TAG_MINIMUM_RATING.
+function _isBestGuess(suggestion) {
+  const bestRating = suggestion.recommendations[0]?.rating ?? 0;
+  return bestRating < ADDITIONAL_TAG_MINIMUM_RATING;
 }
 
 // ----------------------------------------------------------------------------------------------

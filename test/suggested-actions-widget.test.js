@@ -8,21 +8,23 @@ import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME } fro
 import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 
-const { default: SuggestedActionsWidget, suggestionMetaText } = await import("dashboard/suggested-actions/suggested-actions");
+const { default: SuggestedActionsWidget, pagerEntries, suggestionMetaText } = await import("dashboard/suggested-actions/suggested-actions");
 
 // ----------------------------------------------------------------------------------------------
 // @desc A mock app whose Suggested Actions data note holds a fresh catalog and the given waiting suggestions, one note
 //   per suggestion.
 // @param {number} [noteCount=1] - Suggestions to store; the first is for "Launch notes".
+// @param {object} [options] - { bestRating }: the first note's best tag rating; others rate 99 less their number.
 // @returns {object} The app.
-function appWithStoredSuggestions(noteCount = 1) {
+function appWithStoredSuggestions(noteCount = 1, { bestRating = null } = {}) {
   const now = new Date();
   const tagSuggestions = {};
   const notesByUuid = new Map();
   for (let index = 1; index <= noteCount; index += 1) {
     const noteName = index === 1 ? "Launch notes" : `Note ${ index }`;
     tagSuggestions[`note-${ index }`] = { contentLength: 300, excerpt: `Opening of ${ noteName }`, hasTasks: true, noteName,
-      ratedAt: now.toISOString(), reasons: ["untagged"], recommendations: [{ rating: 99 - index, tag: "work/acme" }, { rating: 91, tag: "health" }],
+      ratedAt: now.toISOString(), reasons: ["untagged"], recommendations: bestRating && index === 1 ? [{ rating: bestRating, tag: "work/acme" }]
+        : [{ rating: 99 - index, tag: "work/acme" }, { rating: 91, tag: "health" }],
       status: "pending", taskCount: 2 };
     notesByUuid.set(`note-${ index }`, { name: noteName, tags: [], updated: now.toISOString(), uuid: `note-${ index }` });
   }
@@ -82,7 +84,7 @@ describe("SuggestedActionsWidget", () => {
     await settle();
     expect(app.addNoteTag).toHaveBeenCalledWith({ uuid: "note-1" }, "work/acme");
     expect(app.addNoteTag).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("Tagged work/acme");
+    expect(container.querySelector(".suggested-actions-applied-tags").textContent).toBe("Tagged work/acme");
 
     await act(async () => { container.querySelector(".suggested-actions-undo-button").click(); });
     await settle();
@@ -95,11 +97,13 @@ describe("SuggestedActionsWidget", () => {
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(3);
-    expect(container.querySelector(".suggested-actions-page-label").textContent).toBe("1 of 3");
+    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–3 of 7");
+    expect(container.querySelector('[aria-current="page"]').textContent).toBe("1");
     expect(container.textContent).toContain("7 notes could use a tag");
 
     await act(async () => { container.querySelector('[aria-label="Next page"]').click(); });
-    expect(container.querySelector(".suggested-actions-page-label").textContent).toBe("2 of 3");
+    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("4–6 of 7");
+    expect(container.querySelector('[aria-current="page"]').textContent).toBe("2");
     expect(container.textContent).toContain("Note 4");
 
     const applyAllButton = container.querySelector(".suggested-actions-apply-all");
@@ -111,13 +115,35 @@ describe("SuggestedActionsWidget", () => {
     expect(container.textContent).toContain("4 notes could use a tag");
   });
 
-  it("summarizes a note's tags, tasks, and last update", () => {
+  it("marks a suggestion whose best tag rates under 90 as a best guess with an outlined Apply", async () => {
+    const app = appWithStoredSuggestions(1, { bestRating: 74 });
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    expect(container.textContent).toContain("1 note with a possible tag");
+    expect(container.querySelector(".suggested-actions-tag-rating").textContent).toBe("74 · best guess");
+    expect(container.querySelector(".suggested-actions-apply-button--tentative")).not.toBeNull();
+  });
+
+  it("says why each note was chosen in the line under its opening", () => {
     const now = new Date(2026, 11, 23, 12);
     const monday = new Date(2026, 11, 21, 9).toISOString();
-    expect(suggestionMetaText({ noteTags: [], noteUpdatedAt: now.toISOString(), taskCount: 6 }, now)).toBe("No tags · 6 tasks · updated today");
-    expect(suggestionMetaText({ noteTags: ["daily-jots"], noteUpdatedAt: monday, taskCount: 1 }, now)).toBe("Only daily-jots · 1 task · updated Monday");
-    expect(suggestionMetaText({ noteTags: ["personal"], openCount: 64, reasons: ["frequently-opened"], taskCount: 0 }, now))
-      .toBe("Tagged personal · opened 64× this quarter");
+    const untagged = { noteTags: [], noteUpdatedAt: now.toISOString(), reasons: ["untagged"], taskCount: 6 };
+    expect(suggestionMetaText(untagged, now)).toBe("No tags · 6 tasks · updated today");
+    expect(suggestionMetaText({ ...untagged, contentLength: 410, noteUpdatedAt: monday, taskCount: 0 }, now))
+      .toBe("No tags · 410 characters · updated Monday");
+    expect(suggestionMetaText({ noteTags: ["daily-jots"], noteUpdatedAt: monday, reasons: ["untagged"], taskCount: 1 }, now))
+      .toBe("1 task · updated Monday");
+    expect(suggestionMetaText({ noteTags: ["alloy"], openCount: 52, reasons: ["frequently-opened"], taskCount: 0 }, now))
+      .toBe("Opened 52 times in 3 months");
+    expect(suggestionMetaText({ noteTags: ["work/ai"], reasons: ["outside-task-domain"], taskCount: 5 }, now))
+      .toBe("5 tasks outside your task domains");
+  });
+
+  it("names every page up to five, and elides the far ones past that", () => {
+    expect(pagerEntries(0, 2)).toEqual([0, 1]);
+    expect(pagerEntries(0, 5)).toEqual([0, 1, 2, 3, 4]);
+    expect(pagerEntries(5, 10)).toEqual([0, null, 4, 5, 6, null, 9]);
+    expect(pagerEntries(2, 10)).toEqual([0, 1, 2, 3, null, 9]);
   });
 });
 

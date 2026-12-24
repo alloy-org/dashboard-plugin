@@ -27,6 +27,17 @@ $color-tooltip-text: var(--dashboard-color-tooltip-text);
 $color-tooltip-shadow: var(--dashboard-color-tooltip-shadow);
 $color-tooltip-text-muted: var(--dashboard-color-tooltip-text-muted);
 
+// More of the host palette, for widgets that band their parts in different fills: the dark header used by the
+// host's own banners and its paired text, the lightest action tint, the alternate action fill, a medium element fill,
+// the code background, and the strongest border.
+$color-bg-action-alternate: var(--dashboard-color-bg-action-alternate);
+$color-bg-action-low: var(--dashboard-color-bg-action-low);
+$color-bg-banner: var(--dashboard-color-bg-banner);
+$color-bg-code: var(--dashboard-color-bg-code);
+$color-bg-element-medium: var(--dashboard-color-bg-element-medium);
+$color-border-strong: var(--dashboard-color-border-strong);
+$color-text-on-banner: var(--dashboard-color-text-on-banner);
+
 $color-navy: var(--dashboard-color-navy);
 $color-accent: var(--dashboard-color-accent);
 $color-blue: var(--dashboard-color-blue);
@@ -75,6 +86,7 @@ $radius-lg: 14px;
 // for the brief moment before the web font resolves and for any environment that blocks the font request.
 $font-sans: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 $font-serif: Georgia, 'Times New Roman', serif;
+$font-monospace: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
 // Type scale. The custom properties are set on html in global-reset.scss.
 // Body copy is $body-font-size at $body-line-height, set once on `body` in global-reset.scss and inherited from

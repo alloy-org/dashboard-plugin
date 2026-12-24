@@ -16,7 +16,12 @@
     --dashboard-color-agenda-priority-important: #ffb36b;
     --dashboard-color-agenda-priority-normal: #a3b0c4;
     --dashboard-color-agenda-priority-urgent: #8fb2ff;
+    --dashboard-color-bg-action-alternate: var(--color-background-action-high-contrast-alt, #afd8f4);
+    --dashboard-color-bg-action-low: var(--color-background-action-low-contrast, #2c3b47);
+    --dashboard-color-bg-banner: var(--color-background-header, #2c3b47);
     --dashboard-color-bg-card: var(--color-background-primary, #1f2937);
+    --dashboard-color-bg-code: var(--color-background-code, rgba(98, 109, 122, 0.32));
+    --dashboard-color-bg-element-medium: var(--color-background-element-medium-contrast, #3d4751);
     --dashboard-color-bg-page: var(--color-background-secondary, #111827);
     --dashboard-color-bg-page-hover: var(--color-background-tertiary, #1a2436);
     --dashboard-color-bg-primary: var(--color-background-primary, #000000);
@@ -25,6 +30,7 @@
     --dashboard-color-blue: var(--color-background-action-high-contrast, #8fb2ff);
     --dashboard-color-blue-light: var(--color-background-action-medium-contrast, #253553);
     --dashboard-color-border: var(--color-border-primary, #374151);
+    --dashboard-color-border-strong: var(--color-border-tertiary, #626d7a);
     --dashboard-color-danger: var(--color-text-error-high-contrast, #ff7a7a);
     --dashboard-color-info: var(--color-text-link, #8fb2ff);
     --dashboard-color-intent-personal: #b4a5e0;
@@ -38,6 +44,7 @@
     --dashboard-color-text-muted: var(--color-text-low-contrast, #95a3b8);
     --dashboard-color-text-on-accent: var(--color-text-button, #ffffff);
     --dashboard-color-text-on-accent-muted: color-mix(in srgb, var(--dashboard-color-text-on-accent) 65%, transparent);
+    --dashboard-color-text-on-banner: var(--color-text-nav-high-contrast, #edf1f5);
     --dashboard-color-text-secondary: var(--color-text-medium-contrast, #b6c0cf);
     --dashboard-color-tooltip-accent: var(--color-text-reversed-link, #a5b4fc);
     --dashboard-color-tooltip-bg: var(--color-background-popup-small, #1f2937);

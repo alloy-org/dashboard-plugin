@@ -9,7 +9,12 @@
   --dashboard-color-agenda-priority-important: #e8853d;
   --dashboard-color-agenda-priority-normal: #7a8699;
   --dashboard-color-agenda-priority-urgent: #5b7bbf;
+  --dashboard-color-bg-action-alternate: var(--color-background-action-high-contrast-alt, #afd8f4);
+  --dashboard-color-bg-action-low: var(--color-background-action-low-contrast, #e6f4fe);
+  --dashboard-color-bg-banner: var(--color-background-header, #335164);
   --dashboard-color-bg-card: var(--color-background-primary, #ffffff);
+  --dashboard-color-bg-code: var(--color-background-code, rgba(180, 191, 204, 0.32));
+  --dashboard-color-bg-element-medium: var(--color-background-element-medium-contrast, #e1e6eb);
   --dashboard-color-bg-page: var(--color-background-secondary, #eef1f5);
   --dashboard-color-bg-page-hover: var(--color-background-tertiary, #e6ebf2);
   --dashboard-color-bg-primary: var(--color-background-primary, #ffffff);
@@ -18,6 +23,7 @@
   --dashboard-color-blue: var(--color-background-action-high-contrast, #5b7bbf);
   --dashboard-color-blue-light: var(--color-background-action-medium-contrast, #e8edf5);
   --dashboard-color-border: var(--color-border-primary, #d8dde6);
+  --dashboard-color-border-strong: var(--color-border-tertiary, #b4bfcc);
   --dashboard-color-danger: var(--color-text-error-high-contrast, #e85353);
   --dashboard-color-header-bg: var(--color-background-action-high-contrast, #3e92cc);
   --dashboard-color-header-text: var(--color-text-button, #ffffff);
@@ -40,6 +46,7 @@
   --dashboard-color-background-accent: var(--color-background-action-high-contrast, #e8853d);
   --dashboard-color-text-on-accent: var(--color-text-button, #ffffff);
   --dashboard-color-text-on-accent-muted: color-mix(in srgb, var(--dashboard-color-text-on-accent) 65%, transparent);
+  --dashboard-color-text-on-banner: var(--color-text-nav-high-contrast, #edf1f5);
   --dashboard-color-text-secondary: var(--color-text-medium-contrast, #7a8699);
   --dashboard-color-tooltip-accent: var(--color-text-reversed-link, #5b7bbf);
   --dashboard-color-tooltip-bg: var(--color-background-popup-small, #1f2937);

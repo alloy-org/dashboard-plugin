@@ -1,14 +1,21 @@
-// Suggested Actions widget: a paged list of notes, each row holding the note (name, opening, summary line), its
-// recommended tags as toggle chips, a two-line Apply button, and a dismiss ×. The row lays out by the widget's own
-// width: one line of four columns when full width, the note above its tags and button when narrower, and everything
-// stacked on a phone, where the header's count and Apply-all drop to a second line.
+// Suggested Actions widget: a dark header bar, a tinted band with the count and Apply-all, a paged list of notes on
+// alternating fills, and a footer band holding the shown range and the pager. Each row holds the note (name with the
+// tags it has, opening, summary line), its recommended tags as monospace toggle chips, a two-line Apply button
+// (outlined when the tag is only a best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
+// four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
+// Fills come from the host palette, so each theme bands the widget in its own colors.
 
 @use 'theme-tokens' as *;
 
 $suggested-actions-medium-width: 760px;
 $suggested-actions-phone-width: 480px;
+$suggested-actions-pager-target-size: 44px;
+$suggested-actions-tag-mark-size: 20px;
 
 .widget-suggested-actions {
+  // The header takes the host's dark banner fill instead of its action color; the header rules read these properties.
+  --dashboard-color-header-bg: var(--dashboard-color-bg-banner);
+  --dashboard-color-header-text: var(--dashboard-color-text-on-banner);
   container-type: inline-size;
 
   .widget-body {
@@ -18,8 +25,53 @@ $suggested-actions-phone-width: 480px;
     overflow: hidden;
   }
 
+  // The bands run edge to edge, so the body drops the padding the dashboard gives every widget body; the selector
+  // outweighs the dashboard's three-class rule.
+  &.widget > .widget-body.widget-body {
+    padding: 0;
+  }
+
+  .suggested-actions-summary {
+    align-items: center;
+    background: $color-blue-light;
+    color: $color-text;
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: $sp-xs $sp-md;
+    padding: $sp-md $sp-lg;
+  }
+
+  .suggested-actions-summary-count {
+    flex: 1 1 auto;
+    font-weight: 500;
+    min-width: 0;
+  }
+
+  .suggested-actions-refresh-button,
   .suggested-actions-apply-all {
-    font-weight: 700;
+    background: none;
+    border: none;
+    color: $color-text;
+    cursor: pointer;
+    padding: $sp-xs;
+  }
+
+  .suggested-actions-refresh-button {
+    font-size: $large-font-size;
+    line-height: 1;
+    opacity: 0.7;
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+
+  .suggested-actions-apply-all {
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
   }
 
   .suggested-actions-message {
@@ -27,6 +79,7 @@ $suggested-actions-phone-width: 480px;
     flex: 1;
     font-size: $smaller-font-size;
     margin: 0;
+    padding: $sp-lg;
   }
 
   .suggested-actions-list {
@@ -40,20 +93,16 @@ $suggested-actions-phone-width: 480px;
 
   .suggested-actions-item {
     align-items: center;
-    border-bottom: 1px solid $color-border;
+    background: $color-bg-card;
     column-gap: $sp-lg;
     display: grid;
     grid-template-areas: "note tags apply dismiss";
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto auto;
-    padding: $sp-md 0;
-    row-gap: $sp-sm;
+    padding: $sp-md $sp-lg;
+    row-gap: $sp-md;
 
-    &:first-child {
-      padding-top: 0;
-    }
-
-    &:last-child {
-      border-bottom: none;
+    &:nth-child(even) {
+      background: $color-bg-secondary;
     }
   }
 
@@ -62,31 +111,50 @@ $suggested-actions-phone-width: 480px;
     min-width: 0;
   }
 
+  .suggested-actions-note-heading {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: $sp-xs $sp-sm;
+    min-width: 0;
+  }
+
   .suggested-actions-note-link {
     background: none;
     border: none;
-    color: $color-link;
+    color: $color-text;
     cursor: pointer;
     font-size: $default-font-size;
-    font-weight: 700;
+    font-weight: 500;
     max-width: 100%;
     overflow: hidden;
     padding: 0;
     text-align: left;
     text-decoration: underline;
+    text-decoration-thickness: 2px;
     text-overflow: ellipsis;
-    text-underline-offset: 2px;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-note-tag {
+    background: $color-bg-code;
+    border-radius: 4px;
+    color: $color-text;
+    font-family: $font-monospace;
+    font-size: $smaller-font-size;
+    padding: 1px 6px;
     white-space: nowrap;
   }
 
   .suggested-actions-excerpt {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    color: $color-text-secondary;
+    color: $color-text;
     display: -webkit-box;
     font-size: $smaller-font-size;
     line-height: 1.4;
-    margin: 2px 0 0;
+    margin: $sp-xs 0 0;
     overflow: hidden;
   }
 
@@ -109,30 +177,31 @@ $suggested-actions-phone-width: 480px;
   .suggested-actions-tag-chip {
     align-items: center;
     background: $color-bg-card;
-    border: 1.5px solid $color-border;
-    border-radius: $radius-sm;
-    color: $color-text-secondary;
+    border: 2px solid $color-border;
+    border-radius: $radius-md;
+    color: $color-text;
     cursor: pointer;
     display: inline-flex;
+    font-family: $font-monospace;
     font-size: $smaller-font-size;
     gap: $sp-sm;
     max-width: 100%;
-    padding: 5px $sp-sm;
+    padding: 5px $sp-sm 5px 10px;
     position: relative;
+
+    &:hover {
+      border-color: $color-border-strong;
+    }
 
     &:focus-within {
       outline: 2px solid $color-accent;
       outline-offset: 2px;
     }
-
-    strong {
-      color: $color-text;
-    }
   }
 
-  .suggested-actions-tag-chip--selected {
-    background: color-mix(in srgb, $color-accent 10%, $color-bg-card);
-    border-color: $color-accent;
+  .suggested-actions-tag-chip.suggested-actions-tag-chip--selected {
+    background: $color-bg-action-low;
+    border-color: $color-bg-banner;
   }
 
   // The checkbox stays in the page for keyboards and screen readers; the mark beside it is what is seen.
@@ -146,20 +215,21 @@ $suggested-actions-phone-width: 480px;
 
   .suggested-actions-tag-mark {
     align-items: center;
-    background: color-mix(in srgb, $color-accent 35%, transparent);
-    border-radius: 3px;
-    color: $color-text;
+    background: $color-bg-action-alternate;
+    border-radius: 4px;
+    color: $color-bg-banner;
     display: inline-flex;
     flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 700;
-    height: 16px;
+    font-family: $font-sans;
+    font-size: 12px;
+    font-weight: 800;
+    height: $suggested-actions-tag-mark-size;
     justify-content: center;
-    width: 16px;
+    width: $suggested-actions-tag-mark-size;
   }
 
   .suggested-actions-tag-chip--selected .suggested-actions-tag-mark {
-    background: $color-accent;
+    background: $color-background-accent;
     color: $color-text-on-accent;
   }
 
@@ -167,35 +237,55 @@ $suggested-actions-phone-width: 480px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+
+    strong {
+      font-weight: 800;
+    }
   }
 
   .suggested-actions-tag-rating {
-    background: color-mix(in srgb, $color-success 14%, transparent);
-    border-radius: 4px;
-    color: $color-success;
+    background: color-mix(in srgb, $color-success 20%, $color-bg-card);
+    border-radius: $radius-sm;
+    color: $color-text;
     flex-shrink: 0;
+    font-family: $font-sans;
     font-variant-numeric: tabular-nums;
     font-weight: 700;
-    padding: 1px 5px;
+    padding: 2px 7px;
+    white-space: nowrap;
   }
 
   .suggested-actions-apply-button {
     align-items: center;
-    background: $color-accent;
-    border: none;
-    border-radius: $radius-sm;
-    color: $color-text-on-accent;
+    background: $color-bg-banner;
+    border: 2px solid $color-bg-banner;
+    border-radius: $radius-md;
+    color: $color-text-on-banner;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     grid-area: apply;
-    line-height: 1.25;
-    min-width: 150px;
-    padding: $sp-sm $sp-lg;
+    line-height: 1.3;
+    min-width: 160px;
+    padding: 6px $sp-lg;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, $color-bg-banner 88%, $color-text-on-banner);
+    }
 
     &:disabled {
       cursor: default;
-      opacity: 0.6;
+      opacity: 0.5;
+    }
+  }
+
+  // A best guess is applied from an outlined button, so it reads as a lighter suggestion than a confident one.
+  .suggested-actions-apply-button.suggested-actions-apply-button--tentative {
+    background: $color-bg-card;
+    color: $color-text;
+
+    &:hover:not(:disabled) {
+      background: $color-bg-action-low;
     }
   }
 
@@ -205,8 +295,9 @@ $suggested-actions-phone-width: 480px;
   }
 
   .suggested-actions-apply-detail {
+    font-family: $font-monospace;
     font-size: $smaller-font-size;
-    max-width: 180px;
+    max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -226,7 +317,7 @@ $suggested-actions-phone-width: 480px;
 
   .suggested-actions-dismiss-button {
     color: $color-text-secondary;
-    font-size: 24px;
+    font-size: 28px;
     grid-area: dismiss;
     line-height: 1;
     padding: $sp-xs;
@@ -243,9 +334,11 @@ $suggested-actions-phone-width: 480px;
     margin: 0;
   }
 
-  .suggested-actions-item--applied {
+  .suggested-actions-item.suggested-actions-item--applied {
     grid-template-areas: "mark summary undo";
     grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-bottom: $sp-lg;
+    padding-top: $sp-lg;
   }
 
   .suggested-actions-applied-mark {
@@ -256,14 +349,15 @@ $suggested-actions-phone-width: 480px;
     display: inline-flex;
     font-weight: 700;
     grid-area: mark;
-    height: 28px;
+    height: 30px;
     justify-content: center;
-    width: 28px;
+    width: 30px;
   }
 
   .suggested-actions-applied-summary {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     grid-area: summary;
     min-width: 0;
   }
@@ -276,73 +370,116 @@ $suggested-actions-phone-width: 480px;
   }
 
   .suggested-actions-applied-tags {
-    color: $color-text-secondary;
-    font-size: $smaller-font-size;
+    color: $color-text;
+    display: flex;
+    flex-wrap: wrap;
+    gap: $sp-xs;
   }
 
   .suggested-actions-undo-button {
-    color: $color-link;
+    color: $color-text;
     font-weight: 700;
     grid-area: undo;
-    padding: $sp-xs $sp-md;
+    min-height: $suggested-actions-pager-target-size;
+    padding: 0 $sp-lg;
 
     &:hover:not(:disabled) {
       text-decoration: underline;
+      text-underline-offset: 3px;
     }
   }
 
   .suggested-actions-footer {
     align-items: center;
-    border-top: 1px solid $color-border;
-    color: $color-text-muted;
-    display: flex;
+    background: $color-bg-element-medium;
+    color: $color-text;
+    column-gap: $sp-lg;
+    display: grid;
     flex-shrink: 0;
-    font-size: $smaller-font-size;
-    gap: $sp-sm;
-    margin-top: $sp-xs;
-    padding-top: $sp-xs;
+    grid-template-areas: "status status status" "range pager .";
+    grid-template-columns: 1fr auto 1fr;
+    padding: $sp-sm $sp-lg;
   }
 
   .suggested-actions-footer-status {
-    flex: 1;
-    min-width: 0;
+    color: $color-text-secondary;
+    font-size: $smaller-font-size;
+    grid-area: status;
+    margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .suggested-actions-refresh-button,
-  .suggested-actions-page-button {
-    background: none;
-    border: none;
-    color: $color-text-secondary;
-    cursor: pointer;
-    font-size: $smaller-font-size;
-    padding: 2px $sp-xs;
-
-    &:hover:not(:disabled) {
-      color: $color-text;
-    }
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.4;
-    }
+  .suggested-actions-page-range {
+    font-variant-numeric: tabular-nums;
+    grid-area: range;
   }
 
   .suggested-actions-pager {
     align-items: center;
+    display: flex;
+    gap: $sp-lg;
+    grid-area: pager;
+    justify-content: center;
+  }
+
+  .suggested-actions-page-numbers {
     display: inline-flex;
-    gap: 2px;
+    gap: $sp-sm;
   }
 
-  .suggested-actions-page-button {
-    font-size: $default-font-size;
-    font-weight: 700;
-  }
-
-  .suggested-actions-page-label {
+  .suggested-actions-page-step,
+  .suggested-actions-page-number {
+    align-items: center;
+    background: none;
+    border: none;
+    border-radius: $radius-md;
+    color: $color-text;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: $large-font-size;
     font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    justify-content: center;
+    min-height: $suggested-actions-pager-target-size;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, $color-text 8%, transparent);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.45;
+    }
+  }
+
+  .suggested-actions-page-step {
+    gap: $sp-xs;
+    padding: 0 $sp-md;
+  }
+
+  .suggested-actions-page-number {
+    min-width: $suggested-actions-pager-target-size;
+    padding: 0 $sp-sm;
+  }
+
+  .suggested-actions-page-number.suggested-actions-page-number--current {
+    background: $color-bg-banner;
+    color: $color-text-on-banner;
+    cursor: default;
+  }
+
+  .suggested-actions-page-gap {
+    align-items: center;
+    color: $color-text-secondary;
+    display: inline-flex;
+    font-size: $large-font-size;
+    padding: 0 $sp-xs;
+  }
+
+  .suggested-actions-page-chevron {
+    flex-shrink: 0;
   }
 
   // A single-column dashboard sizes each widget to its content, so the list grows with its rows instead of clipping
@@ -361,32 +498,25 @@ $suggested-actions-phone-width: 480px;
       align-items: start;
       grid-template-areas: "note note dismiss" "tags apply apply";
       grid-template-columns: minmax(0, 1fr) auto auto;
+      padding: $sp-lg;
     }
 
     .suggested-actions-apply-button {
       align-self: center;
     }
+
+    .suggested-actions-footer {
+      grid-template-areas: "status" "pager";
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .suggested-actions-page-range {
+      display: none;
+    }
   }
 
-  // Phone: everything stacks, each tag on its own line, and the header's count and Apply-all take a second line.
+  // Phone: everything stacks, each tag on its own line, Apply spans the row, and the pager spreads across the footer.
   @container (max-width: #{$suggested-actions-phone-width}) {
-    &.widget .widget-header {
-      flex-wrap: wrap;
-      row-gap: $sp-sm;
-    }
-
-    &.widget .widget-header .widget-title {
-      display: contents;
-    }
-
-    .widget-title__label {
-      flex: 1 1 calc(100% - 64px);
-    }
-
-    .widget-title__subtitle {
-      flex: 1 1 auto;
-    }
-
     .suggested-actions-item {
       grid-template-areas: "note dismiss" "tags tags" "apply apply";
       grid-template-columns: minmax(0, 1fr) auto;
@@ -403,7 +533,21 @@ $suggested-actions-phone-width: 480px;
 
     .suggested-actions-apply-button {
       justify-self: stretch;
-      max-width: 28rem;
+      min-height: 52px;
+    }
+
+    .suggested-actions-pager {
+      gap: $sp-xs;
+      justify-content: space-between;
+    }
+
+    .suggested-actions-page-numbers {
+      gap: $sp-xs;
+    }
+
+    // Four or more page numbers leave no room for the words; the chevrons stay, and the buttons keep their labels.
+    .suggested-actions-pager:has(.suggested-actions-page-numbers > :nth-child(4)) .suggested-actions-page-step-label {
+      display: none;
     }
   }
 }
