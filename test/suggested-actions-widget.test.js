@@ -93,10 +93,10 @@ describe("SuggestedActionsWidget", () => {
     expect(container.textContent).toContain("Found 1 note you might want to tag for improved browsing");
     const checkboxes = [...container.querySelectorAll(".suggested-actions-tag-chip input")];
     expect(checkboxes.map(checkbox => checkbox.checked)).toEqual([true, false]);
-    expect(container.querySelector(".suggested-actions-apply-button").textContent).toBe("Apply tagacme");
+    expect(container.querySelector(".suggested-actions-apply-button").textContent).toBe("Apply tag");
 
     await act(async () => { checkboxes[1].click(); });
-    expect(container.querySelector(".suggested-actions-apply-button").textContent).toBe("Apply 2 tagsacme +1");
+    expect(container.querySelector(".suggested-actions-apply-button").textContent).toBe("Apply 2 tags");
     await act(async () => { container.querySelectorAll(".suggested-actions-tag-chip input")[1].click(); });
 
     await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
@@ -190,6 +190,26 @@ describe("SuggestedActionsWidget", () => {
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(2);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS)); });
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(1);
+    const logContent = await app.getNoteContent({ uuid: "decisions" });
+    expect(logContent).toMatch(/^- \d{4}-\d{2}-\d{2} rejected note-1 work\/acme health$/m);
+  });
+
+  it("turns Apply into Dismiss when every tag on a row is unselected, and dismisses the row from it", async () => {
+    const app = appWithStoredSuggestions(2);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const firstRow = container.querySelector(".suggested-actions-item");
+    await act(async () => { firstRow.querySelector(".suggested-actions-tag-chip input").click(); });
+    const actionButton = firstRow.querySelector(".suggested-actions-apply-button");
+    expect(actionButton.textContent).toBe("Dismiss");
+    expect(actionButton.disabled).toBe(false);
+    expect(actionButton.classList.contains("suggested-actions-apply-button--dismiss")).toBe(true);
+    await act(async () => { actionButton.click(); });
+    expect(firstRow.classList.contains("suggested-actions-item--collapsing")).toBe(true);
+    await settle();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS)); });
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(1);
+    expect(app.addNoteTag).not.toHaveBeenCalled();
     const logContent = await app.getNoteContent({ uuid: "decisions" });
     expect(logContent).toMatch(/^- \d{4}-\d{2}-\d{2} rejected note-1 work\/acme health$/m);
   });

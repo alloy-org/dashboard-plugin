@@ -5,6 +5,16 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-25 — Suggested Actions: count-only Apply label, Dismiss when no tag is selected, one-line preview
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: the Apply button reads only "Apply tag" or "Apply N tags", with no tag name beneath. With every tag on a row unselected it becomes a "Dismiss" button (modifier `suggested-actions-apply-button--dismiss`) that calls the same dismissal as the ×, instead of a disabled "Pick a tag". The note opening is clipped to one line.
+- `lib/dashboard/styles/suggested-actions.scss`: `$suggested-actions-opening-lines` is 1; the `.suggested-actions-apply-detail` rule is gone; a neutral outlined style for the Dismiss variant.
+- `test/suggested-actions-widget.test.js`: updated the Apply label expectations; new test that unselecting every tag turns Apply into Dismiss and that clicking it dismisses the row and records the rejection.
+
+---
+
 ## 2026-12-24 — Decision log expires after 90 days in monthly sections; frequently opened notes must be untagged
 
 **Model:** Claude Opus 5.5

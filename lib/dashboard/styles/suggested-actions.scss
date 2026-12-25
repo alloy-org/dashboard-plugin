@@ -1,9 +1,9 @@
 // Suggested Actions widget: the header every widget shares, a tinted band with the count, Refresh, and the bulk Dismiss
 // and Apply links with their all-pages menus, a paged list of notes on alternating fills, and a footer band holding the
 // shown range and the pager. Each row holds the note (name with the tags it has, its opening rendered from markdown and
-// clipped to two lines, summary line), its recommended tags as monospace toggle chips with a relevance-colored
-// confidence badge and, for a well-used tag, a usage line beneath, a two-line Apply button (outlined when the tag is
-// only a best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
+// clipped to one line, summary line), its recommended tags as monospace toggle chips with a relevance-colored
+// confidence badge and, for a well-used tag, a usage line beneath, an Apply button (outlined when the tag is only a
+// best guess, and a neutral Dismiss when no tag is selected), and a dismiss ×. The row lays out by the widget's own width: one line of
 // four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
 // A dismissed row fades and collapses to nothing before it leaves the list.
 // Fills come from the host palette, so each theme bands the widget in its own colors.
@@ -13,7 +13,7 @@
 $suggested-actions-medium-width: 760px;
 $suggested-actions-phone-width: 480px;
 // Lines of a note's opening shown under its name, and their line height.
-$suggested-actions-opening-lines: 2;
+$suggested-actions-opening-lines: 1;
 $suggested-actions-opening-line-height: 1.35;
 $suggested-actions-undo-target-size: 44px;
 $suggested-actions-tag-mark-size: 20px;
@@ -290,8 +290,8 @@ $suggested-actions-collapse-duration: 280ms;
     white-space: nowrap;
   }
 
-  // The note's opening, rendered from its markdown and clamped to two lines, ending in an ellipsis where the text
-  // allows; content the clamp cannot end, such as a table, is cut off by the height of two lines. Block elements are
+  // The note's opening, rendered from its markdown and clamped to one line, ending in an ellipsis where the text
+  // allows; content the clamp cannot end, such as a table, is cut off by the height of one line. Block elements are
   // flattened to the line height of the text so a heading or list does not take the preview over.
   .suggested-actions-opening {
     -webkit-box-orient: vertical;
@@ -511,18 +511,21 @@ $suggested-actions-collapse-duration: 280ms;
     }
   }
 
+  // With every tag unselected the button dismisses the row, so it drops the action color for a neutral outline.
+  .suggested-actions-apply-button.suggested-actions-apply-button--dismiss {
+    background: $color-bg-card;
+    border-color: $color-border;
+    color: $color-text-secondary;
+
+    &:hover:not(:disabled) {
+      background: $color-bg-action-low;
+      color: $color-text;
+    }
+  }
+
   .suggested-actions-apply-label {
     font-size: $default-font-size;
     font-weight: 700;
-  }
-
-  .suggested-actions-apply-detail {
-    font-family: $font-monospace;
-    font-size: $smaller-font-size;
-    max-width: 220px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .suggested-actions-dismiss-button,

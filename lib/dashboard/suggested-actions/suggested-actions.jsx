@@ -5,7 +5,7 @@
 // it already has, the tags that fit it as toggles with the best one selected (unless applying it would create a new
 // tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are ordered by score
 // and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
-// each note's name its opening is rendered as markdown, clipped to two lines. Each tag carries a word for how confident
+// each note's name its opening is rendered as markdown, clipped to one line. Each tag carries a word for how confident
 // the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
 // with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
 // name. A row that stays on screen for ten seconds while the dashboard is visible is counted as seen once per load,
@@ -440,7 +440,7 @@ function TagChip({ isDisabled, isSelected, onToggle, recommendation }) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The opening of a note under its name, rendered as markdown and clipped to two lines, ending in an ellipsis
+// @desc The opening of a note under its name, rendered as markdown and clipped to one line, ending in an ellipsis
 //   where the text allows it (a table, say, is simply cut off at that height). It is a preview only: its links and footnotes are not interactive, the note's name being the link. A
 //   suggestion whose markdown could not be read shows its plain-text excerpt instead.
 // @param {object} props - { excerpt, openingMarkdown }: the plain-text excerpt, and the opening's markdown.
@@ -453,7 +453,8 @@ function NoteOpening({ excerpt, openingMarkdown }) {
 
 // ----------------------------------------------------------------------------------------------
 // @desc One note's suggestion: the note's name with the tags it has, its opening and a summary line, its recommended tags as toggles, Apply,
-//   and Dismiss. Once applied, the row becomes a confirmation with Undo. While it is being dismissed the row collapses:
+//   and Dismiss. The Apply button names only how many tags it applies; with every tag unselected it becomes a Dismiss
+//   button that does what the × does. Once applied, the row becomes a confirmation with Undo. While it is being dismissed the row collapses:
 //   its height is pinned to what it measures, then released to zero so the stylesheet's transition can run, and it is
 //   restored should the dismissal fail.
 // @param {object} props - { app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
@@ -495,10 +496,12 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
   }
   const orderedTags = _orderedSelectedTags(suggestion, selectedTags);
   const isBestGuess = _isBestGuess(suggestion);
-  const leafNames = orderedTags.map(tag => _tagParts(tag).leaf);
-  const applyDetail = leafNames.length > 1 ? `${ leafNames[0] } +${ leafNames.length - 1 }` : leafNames[0] || "to apply";
-  const tagCountLabel = orderedTags.length > 1 ? `Apply ${ orderedTags.length } tags` : orderedTags.length ? "Apply tag" : "Pick a tag";
-  const applyLabel = status === NOTE_STATUS.applying ? "Tagging…" : tagCountLabel;
+  const isDismissAction = orderedTags.length === 0;
+  const tagCountLabel = orderedTags.length > 1 ? `Apply ${ orderedTags.length } tags` : "Apply tag";
+  const idleLabel = isDismissAction ? "Dismiss" : tagCountLabel;
+  const applyLabel = status === NOTE_STATUS.applying ? "Tagging…" : idleLabel;
+  const actionModifier = isDismissAction ? " suggested-actions-apply-button--dismiss" : isBestGuess ? " suggested-actions-apply-button--tentative" : "";
+  const onActionClick = () => (isDismissAction ? onDismiss(suggestion) : onApply(suggestion));
   return (
     <li aria-hidden={isCollapsing || undefined} className={`suggested-actions-item${ isCollapsing ? " suggested-actions-item--collapsing" : "" }`}
       ref={rowRef}>
@@ -517,10 +520,9 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
             key={recommendation.tag} onToggle={() => onToggleTag(suggestion, recommendation.tag)} recommendation={recommendation} />
         ))}
       </div>
-      <button className={`suggested-actions-apply-button${ isBestGuess ? " suggested-actions-apply-button--tentative" : "" }`} disabled={isBusy || !orderedTags.length} onClick={() => onApply(suggestion)}
-        type="button">
+      <button className={`suggested-actions-apply-button${ actionModifier }`} disabled={isBusy} onClick={onActionClick}
+        title={isDismissAction ? "No tags selected: don't suggest tags for this note again" : undefined} type="button">
         <span className="suggested-actions-apply-label">{applyLabel}</span>
-        <span className="suggested-actions-apply-detail">{applyDetail}</span>
       </button>
       <button aria-label={`Dismiss the suggestion for ${ noteName }`} className="suggested-actions-dismiss-button" disabled={isBusy}
         onClick={() => onDismiss(suggestion)} title="Don't suggest these tags for this note again" type="button">×</button>
