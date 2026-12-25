@@ -244,9 +244,8 @@ const RecentNotesCell = createWidgetCell('recent-notes', RecentNotesWidget, ({ a
 const SharedNotesCell = createWidgetCell('shared-notes', SharedNotesWidget, ({ app, config, taskDomainUUID }) => ({
   app, gridHeightSize: Number(config?.gridHeightSize) || 1, taskDomainUUID,
 }));
-const SuggestedActionsCell = createWidgetCell('suggested-actions', SuggestedActionsWidget, ({ app, suggestedActionsSuggestions }) => ({
-  app, initialSuggestions: suggestedActionsSuggestions,
-}));
+const SuggestedActionsCell = createWidgetCell('suggested-actions', SuggestedActionsWidget, ({ app, suggestedActionsAddedThisSession,
+  suggestedActionsSuggestions }) => ({ app, initialSuggestions: suggestedActionsSuggestions, isNewlyAdded: suggestedActionsAddedThisSession }));
 const GraveyardCell = createWidgetCell('graveyard', GraveyardWidget, ({ app, config, taskDomainUUID }) => ({
   app, gridHeightSize: Number(config?.gridHeightSize) || 1, gridWidthSize: Number(config?.gridWidthSize) || 2, taskDomainUUID,
 }));
@@ -687,8 +686,12 @@ export default function DashboardApp({ app, initPromise }) {
   );
 
   const { activeComponents } = useDashboardLayout({ configParams });
-  // Suggested Actions shows at the user's position in the saved layout when its suggestions score high enough this load.
-  const { isShown: suggestedActionsShown, storedSuggestions: suggestedActionsSuggestions } = useSuggestedActionsVisibility(app);
+  // Suggested Actions shows at the user's position in the saved layout when its suggestions score high enough this load,
+  // or for the rest of the visit once the user adds it to the layout.
+  const suggestedActionsInLayout = activeComponents.some(component => component?.widgetId === SUGGESTED_ACTIONS_WIDGET_ID);
+  const { isAddedThisSession: suggestedActionsAddedThisSession, isShown: suggestedActionsShown,
+    storedSuggestions: suggestedActionsSuggestions } = useSuggestedActionsVisibility(app, { isInLayout: suggestedActionsInLayout,
+    isLayoutKnown: !!configParams });
   const placedComponents = useMemo(() => componentsWithSuggestedActions(activeComponents, suggestedActionsShown),
     [activeComponents, suggestedActionsShown]);
 
@@ -948,6 +951,7 @@ export default function DashboardApp({ app, initPromise }) {
                   quarterlyPlans={quarterlyPlans}
                   referenceDate={victoryReferenceDate}
                   selectedDate={selectedDate}
+                  suggestedActionsAddedThisSession={suggestedActionsAddedThisSession}
                   suggestedActionsSuggestions={suggestedActionsSuggestions}
                   taskDomainName={activeTaskDomainName}
                   taskDomainUUID={activeTaskDomain}

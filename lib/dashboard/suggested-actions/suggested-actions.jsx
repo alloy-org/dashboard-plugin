@@ -9,7 +9,10 @@
 // the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
 // with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
 // name. A row that stays on screen for ten seconds while the dashboard is visible is counted as seen once per load,
-// which lowers its score on later loads.
+// which lowers its score on later loads. Dismissing a row collapses it out of the list before the rows below move up,
+// and its offered tags are never suggested for that note again; a note that had a tag applied is offered no more. While the first suggestions load, a spinner says it is exploring untagged
+// notes; a widget the user has just added that finds nothing explains when it will show again, and that it otherwise
+// hides itself.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
 import DashboardTippy from "dashboard/dashboard-tooltip-tippy";
 import "dashboard/styles/suggested-actions.scss";
@@ -20,7 +23,7 @@ import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-f
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
 import WidgetPager from "dashboard/widget-pager";
 import WidgetWrapper, { WidgetSizeContext } from "dashboard/widget-wrapper";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { amplenoteMarkdownRenderBlock } from "util/amplenote-markdown-render";
 import { logIfEnabled } from "util/log";
 
@@ -30,6 +33,9 @@ import { logIfEnabled } from "util/log";
 const SUGGESTIONS_ON_ONE_CELL_PAGE = 3;
 const SUGGESTIONS_ADDED_PER_CELL = 2;
 const DAY_MILLISECONDS = 86400000;
+// How long a dismissed row takes to collapse; it leaves the list once the collapse and the write have both finished.
+// Matches $suggested-actions-collapse-duration in the stylesheet.
+export const ROW_COLLAPSE_MILLISECONDS = 280;
 const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -51,9 +57,10 @@ const RELEVANCE_COLOR_HIGHEST = 100;
 // ----------------------------------------------------------------------------------------------
 // @desc Render the Suggested Actions widget. The suggestions the dashboard read when placing the widget are shown at
 //   once, and replaced when the load that rates new notes finishes.
-// @param {object} props - { app, initialSuggestions }.
+// @param {object} props - { app, initialSuggestions, isNewlyAdded }: isNewlyAdded is true when the user added the
+//   widget to the layout during this visit, so an empty result explains when it shows rather than only saying so.
 // @returns {JSX.Element} The widget.
-export default function SuggestedActionsWidget({ app, initialSuggestions = null }) {
+export default function SuggestedActionsWidget({ app, initialSuggestions = null, isNewlyAdded = false }) {
   const [reloadCount, setReloadCount] = useState(0);
   const { error, progress, result } = useTagSuggestions(app, { initialSuggestions, reloadCount });
   useWidgetLoadedEvent("suggested-actions", result !== null && !error, !!error);
@@ -87,8 +94,10 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
   const dismissSuggestions = useCallback(suggestions => {
     const noteUuids = suggestions.map(suggestion => suggestion.noteUuid);
     if (!noteUuids.length) return Promise.resolve();
+    const offeredTagEntries = suggestions.map(suggestion => [suggestion.noteUuid, suggestion.recommendations.map(({ tag }) => tag)]);
     return runNotesAction(noteUuids, NOTE_STATUS.dismissing, async () => {
-      await dismissTagSuggestions(app, noteUuids);
+      const collapse = new Promise(resolve => window.setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS));
+      await Promise.all([dismissTagSuggestions(app, new Map(offeredTagEntries)), collapse]);
       const stateEntries = noteUuids.map(noteUuid => [noteUuid, { status: NOTE_STATUS.dismissed }]);
       return Object.fromEntries(stateEntries);
     });
@@ -118,7 +127,7 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
           openCount={openSuggestions.length} ratingError={result.ratingError} unratedCount={result.unratedCount} />
       ) : null}
       {error || result === null || !visibleSuggestions.length ? (
-        <SuggestedActionsMessage error={error} progress={progress} result={result} />
+        <SuggestedActionsMessage error={error} isNewlyAdded={isNewlyAdded} progress={progress} result={result} />
       ) : (
         <ul className="suggested-actions-list">
           {shownSuggestions.map(suggestion => (
@@ -269,17 +278,36 @@ function SuggestedActionsFooter({ itemCount, onPageChange, pageCount, pageIndex,
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The widget's place-holding message: an error, loading with rating progress, a missing provider, or nothing
-//   left to suggest.
-// @param {object} props - { error, progress, result }.
+// @desc The widget's place-holding message: an error; a spinner while it explores untagged notes, with the rating's
+//   progress once it starts; a missing provider; or nothing left to suggest. A widget just added to the layout that
+//   finds nothing says it will show on later visits once it finds notes a tag would help, and that it otherwise hides.
+// @param {object} props - { error, isNewlyAdded, progress, result }.
 // @returns {JSX.Element} The message.
-function SuggestedActionsMessage({ error, progress, result }) {
-  let text;
-  if (error) text = `Couldn't load suggestions: ${ error }`;
-  else if (result === null) text = `Looking for notes to tag…${ progress ? ` Rating note ${ progress.ratedCount + 1 } of ${ progress.totalCount }…` : "" }`;
-  else if (result.providerMissing) text = "Add a Jev, OpenAI, or AI provider key in Dashboard settings to get tag suggestions.";
-  else text = "All caught up — no tag suggestions right now.";
-  return <p className="suggested-actions-message">{text}</p>;
+function SuggestedActionsMessage({ error, isNewlyAdded, progress, result }) {
+  if (result === null && !error) {
+    const progressText = progress ? `Rating note ${ progress.ratedCount + 1 } of ${ progress.totalCount }…` : "";
+    return (
+      <div aria-live="polite" className="suggested-actions-message suggested-actions-message--loading" role="status">
+        <span aria-hidden="true" className="suggested-actions-spinner" />
+        <div className="suggested-actions-message-text">
+          <p>Exploring untagged notes…</p>
+          {progressText ? <p className="suggested-actions-message-detail">{progressText}</p> : null}
+        </div>
+      </div>
+    );
+  }
+  let paragraphs;
+  if (error) paragraphs = [`Couldn't load suggestions: ${ error }`];
+  else if (result.providerMissing) paragraphs = ["Add a Jev, OpenAI, or AI provider key in Dashboard settings to get tag suggestions."];
+  else if (isNewlyAdded) {
+    paragraphs = ["No tag suggestions turned up in this pass. Suggested Actions will show on future visits when it finds notes that "
+      + "seem like they would benefit from a tag.", "Otherwise, it hides itself, so it only takes up room when it has something to suggest."];
+  } else paragraphs = ["All caught up — no tag suggestions right now."];
+  return (
+    <div className="suggested-actions-message">
+      {paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+    </div>
+  );
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -425,18 +453,33 @@ function NoteOpening({ excerpt, openingMarkdown }) {
 
 // ----------------------------------------------------------------------------------------------
 // @desc One note's suggestion: the note's name with the tags it has, its opening and a summary line, its recommended tags as toggles, Apply,
-//   and Dismiss. Once applied, the row becomes a confirmation with Undo.
+//   and Dismiss. Once applied, the row becomes a confirmation with Undo. While it is being dismissed the row collapses:
+//   its height is pinned to what it measures, then released to zero so the stylesheet's transition can run, and it is
+//   restored should the dismissal fail.
 // @param {object} props - { app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
 // @returns {JSX.Element} The list item.
 function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }) {
   const { excerpt, noteName, noteTags = [], noteUuid, openingMarkdown, recommendations } = suggestion;
   const status = noteState?.status || null;
   const isBusy = BUSY_STATUSES.has(status);
+  const isCollapsing = status === NOTE_STATUS.dismissing;
+  const rowRef = useRef(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    if (!isCollapsing) {
+      row.style.maxHeight = "";
+      return;
+    }
+    row.style.maxHeight = `${ row.offsetHeight }px`;
+    row.getBoundingClientRect();
+    row.style.maxHeight = "0px";
+  }, [isCollapsing]);
   const errorText = noteState?.error ? <p className="suggested-actions-error">{noteState.error}</p> : null;
   if (status === NOTE_STATUS.applied || status === NOTE_STATUS.undoing) {
     const appliedTags = noteState.appliedTags || [];
     return (
-      <li className="suggested-actions-item suggested-actions-item--applied">
+      <li className="suggested-actions-item suggested-actions-item--applied" ref={rowRef}>
         <span aria-hidden="true" className="suggested-actions-applied-mark">✓</span>
         <div className="suggested-actions-applied-summary">
           <strong className="suggested-actions-applied-name">{noteName}</strong>
@@ -457,7 +500,8 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
   const tagCountLabel = orderedTags.length > 1 ? `Apply ${ orderedTags.length } tags` : orderedTags.length ? "Apply tag" : "Pick a tag";
   const applyLabel = status === NOTE_STATUS.applying ? "Tagging…" : tagCountLabel;
   return (
-    <li className="suggested-actions-item">
+    <li aria-hidden={isCollapsing || undefined} className={`suggested-actions-item${ isCollapsing ? " suggested-actions-item--collapsing" : "" }`}
+      ref={rowRef}>
       <div className="suggested-actions-note">
         <div className="suggested-actions-note-heading">
           <button className="suggested-actions-note-link" onClick={() => app.navigate(`https://www.amplenote.com/notes/${ noteUuid }`)}
@@ -479,7 +523,7 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
         <span className="suggested-actions-apply-detail">{applyDetail}</span>
       </button>
       <button aria-label={`Dismiss the suggestion for ${ noteName }`} className="suggested-actions-dismiss-button" disabled={isBusy}
-        onClick={() => onDismiss(suggestion)} title="Don't suggest tags for this note again" type="button">×</button>
+        onClick={() => onDismiss(suggestion)} title="Don't suggest these tags for this note again" type="button">×</button>
       {errorText}
     </li>
   );

@@ -1,7 +1,8 @@
 // Tests for the Suggested Actions widget: a stored suggestion is shown with its best tag selected, applied, and undone;
 // rows are paged three to a page in one cell and five in two, with Dismiss-all and Apply-all for the page shown and a
-// menu for every page; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
-// least seven suggestions.
+// menu for every page; a dismissed row collapses before it leaves, and dismissing or applying appends to the decision log; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
+// least seven suggestions. While loading it says it is exploring untagged notes; a widget just added that finds nothing
+// says when it will show; and the visibility hook shows a widget the user adds during the visit.
 import { jest } from "@jest/globals";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -10,19 +11,21 @@ import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME } fro
 import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
 import { WidgetSizeContext } from "dashboard/widget-wrapper";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
+import { SUGGESTION_DECISION_LOG_NOTE_NAME } from "dashboard/suggested-actions/suggestion-decision-log";
 
-const { confidenceLabel, default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, suggestionMetaText,
-  suggestionsPerPage, tagBadgeDetails, tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
+const { confidenceLabel, default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, ROW_COLLAPSE_MILLISECONDS,
+  suggestionMetaText, suggestionsPerPage, tagBadgeDetails, tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
 const { pagerEntries } = await import("dashboard/widget-pager");
+const { default: useSuggestedActionsVisibility } = await import("hooks/use-suggested-actions-visibility");
 
 // ----------------------------------------------------------------------------------------------
 // @desc A mock app whose Suggested Actions data note holds a fresh catalog and the given waiting suggestions, one note
-//   per suggestion.
+//   per suggestion. It creates notes and appends to them, so the decision log can be written and read back.
 // @param {number} [noteCount=1] - Suggestions to store; the first is for "Launch notes".
-// @param {object} [options] - { bestRating, firstRecommendations }: the first note's best tag rating, or its whole list
-//   of recommendations; others rate 99 less their number.
+// @param {object} [options] - { bestRating, decisionLog, firstRecommendations }: the first note's best tag rating, or its
+//   whole list of recommendations (others rate 99 less their number); and the decision log's markdown, when it exists.
 // @returns {object} The app.
-function appWithStoredSuggestions(noteCount = 1, { bestRating = null, firstRecommendations = null } = {}) {
+function appWithStoredSuggestions(noteCount = 1, { bestRating = null, decisionLog = null, firstRecommendations = null } = {}) {
   const now = new Date();
   const tagSuggestions = {};
   const notesByUuid = new Map();
@@ -38,12 +41,21 @@ function appWithStoredSuggestions(noteCount = 1, { bestRating = null, firstRecom
   const state = { tagCatalog: { builtAt: now.toISOString(), tags: [{ exampleNoteNames: [], noteCount: 2, text: "work/acme" }] },
     tagSuggestions, version: 1 };
   notesByUuid.set("data", { content: noteContentFromSuggestedActionsState(state), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" });
+  if (decisionLog !== null) notesByUuid.set("decisions", { content: decisionLog, name: SUGGESTION_DECISION_LOG_NOTE_NAME, uuid: "decisions" });
   return {
     addNoteTag: jest.fn(async () => true),
+    createNote: jest.fn(async name => {
+      notesByUuid.set("decisions", { content: "", name, uuid: "decisions" });
+      return "decisions";
+    }),
     filterNotes: jest.fn(async () => []),
     findNote: jest.fn(async ({ name, uuid }) => (uuid ? notesByUuid.get(uuid) : [...notesByUuid.values()].find(note => note.name === name)) || null),
     getNoteContent: jest.fn(async ({ uuid }) => notesByUuid.get(uuid)?.content ?? ""),
     getTaskDomains: jest.fn(async () => []),
+    insertNoteContent: jest.fn(async ({ uuid }, content) => {
+      const note = notesByUuid.get(uuid);
+      note.content = note.content ? `${ note.content }\n${ content }` : content;
+    }),
     navigate: jest.fn(),
     removeNoteTag: jest.fn(async () => true),
     replaceNoteContent: jest.fn(async ({ uuid }, content) => { notesByUuid.get(uuid).content = content; return true; }),
@@ -156,11 +168,50 @@ describe("SuggestedActionsWidget", () => {
     const writesBefore = app.replaceNoteContent.mock.calls.length;
     await act(async () => { dismissAllButton.click(); });
     await settle();
+    expect(container.querySelectorAll(".suggested-actions-item--collapsing")).toHaveLength(3);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS)); });
     expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore + 1);
+    expect(app.insertNoteContent).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(2);
     expect(container.textContent).toContain("Found 2 notes");
     const storedSuggestions = await readStoredTagSuggestions(app);
     expect(storedSuggestions.map(suggestion => suggestion.noteUuid).sort()).toEqual(["note-4", "note-5"]);
+  });
+
+  it("collapses a row dismissed with its × and records the tags it offered as rejected", async () => {
+    const app = appWithStoredSuggestions(2);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const firstRow = container.querySelector(".suggested-actions-item");
+    await act(async () => { firstRow.querySelector(".suggested-actions-dismiss-button").click(); });
+    expect(firstRow.classList.contains("suggested-actions-item--collapsing")).toBe(true);
+    expect(firstRow.style.maxHeight).toBe("0px");
+    await settle();
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(2);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS)); });
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(1);
+    const logContent = await app.getNoteContent({ uuid: "decisions" });
+    expect(logContent).toMatch(/^- \d{4}-\d{2}-\d{2} rejected note-1 work\/acme health$/m);
+  });
+
+  it("records an applied note in the decision log, and an undo after it", async () => {
+    const app = appWithStoredSuggestions(1);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+    await settle();
+    expect(await app.getNoteContent({ uuid: "decisions" })).toMatch(/^- \S+ applied note-1 work\/acme$/m);
+    await act(async () => { container.querySelector(".suggested-actions-undo-button").click(); });
+    await settle();
+    expect(await app.getNoteContent({ uuid: "decisions" })).toMatch(/^- \S+ undone note-1$/m);
+  });
+
+  it("leaves out notes the decision log says were tagged, and tags it says were rejected", async () => {
+    const decisionLog = "- 2026-12-01 applied note-1 work/acme\n- 2026-12-02 rejected note-2 health";
+    const app = appWithStoredSuggestions(3, { decisionLog });
+    const suggestions = await readStoredTagSuggestions(app);
+    const tagsByNoteUuid = Object.fromEntries(suggestions.map(suggestion => [suggestion.noteUuid, suggestion.recommendations.map(({ tag }) => tag)]));
+    expect(tagsByNoteUuid).toEqual({ "note-2": ["work/acme"], "note-3": ["work/acme", "health"] });
   });
 
   it("applies every suggestion on every page from the Apply menu", async () => {
@@ -261,6 +312,22 @@ describe("SuggestedActionsWidget", () => {
     expect(pagerEntries(5, 10)).toEqual([0, null, 4, 5, 6, null, 9]);
     expect(pagerEntries(2, 10)).toEqual([0, 1, 2, 3, null, 9]);
   });
+
+  // Last in this group: it ends with the empty load still shared, which a later test would otherwise join.
+  it("explores untagged notes with a spinner, then explains when a just-added widget will show", async () => {
+    const app = appWithStoredSuggestions(0);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app, isNewlyAdded: true })); });
+    await settle();
+    // Refresh starts a load of this app's suggestions rather than joining one an earlier test left behind.
+    act(() => { container.querySelector(".suggested-actions-refresh-button").click(); });
+    expect(container.querySelector(".suggested-actions-spinner")).not.toBeNull();
+    expect(container.textContent).toContain("Exploring untagged notes…");
+    await settle();
+    expect(container.querySelector(".suggested-actions-spinner")).toBeNull();
+    const paragraphs = [...container.querySelectorAll(".suggested-actions-message p")].map(paragraph => paragraph.textContent);
+    expect(paragraphs).toEqual(["No tag suggestions turned up in this pass. Suggested Actions will show on future visits when it finds "
+      + "notes that seem like they would benefit from a tag.", "Otherwise, it hides itself, so it only takes up room when it has something to suggest."]);
+  });
 });
 
 describe("dev tag suggestion seed", () => {
@@ -343,5 +410,34 @@ describe("tag chips", () => {
     expect(chip.querySelector(".suggested-actions-tag-name").getAttribute("title")).toContain("Relevance: 92 of 100");
     act(() => root.unmount());
     container.remove();
+  });
+});
+
+describe("useSuggestedActionsVisibility", () => {
+  // ----------------------------------------------------------------------------------------------
+  // @desc Render the hook with the given layout state, recording what it returns on each render.
+  // @param {object} props - { app, isInLayout, isLayoutKnown, seen }: seen collects each render's result.
+  // @returns {null} Nothing visible.
+  function VisibilityProbe({ app, isInLayout, isLayoutKnown, seen }) {
+    seen.push(useSuggestedActionsVisibility(app, { isInLayout, isLayoutKnown }));
+    return null;
+  }
+
+  it("shows a widget the user adds to the layout during the visit, but not one already there that scores too low", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const app = appWithStoredSuggestions(0);
+    const seen = [];
+    const render = async props => { await act(async () => { root.render(createElement(VisibilityProbe, { app, seen, ...props })); }); };
+    await render({ isInLayout: false, isLayoutKnown: false });
+    await settle();
+    expect(seen.at(-1)).toMatchObject({ isAddedThisSession: false, isShown: false });
+    // The layout arriving with the widget in it is not an addition.
+    await render({ isInLayout: true, isLayoutKnown: true });
+    expect(seen.at(-1)).toMatchObject({ isAddedThisSession: false, isShown: false });
+    await render({ isInLayout: false, isLayoutKnown: true });
+    await render({ isInLayout: true, isLayoutKnown: true });
+    expect(seen.at(-1)).toMatchObject({ isAddedThisSession: true, isShown: true });
+    act(() => root.unmount());
   });
 });

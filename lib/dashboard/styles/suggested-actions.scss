@@ -5,6 +5,7 @@
 // confidence badge and, for a well-used tag, a usage line beneath, a two-line Apply button (outlined when the tag is
 // only a best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
 // four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
+// A dismissed row fades and collapses to nothing before it leaves the list.
 // Fills come from the host palette, so each theme bands the widget in its own colors.
 
 @use 'theme-tokens' as *;
@@ -16,6 +17,8 @@ $suggested-actions-opening-lines: 2;
 $suggested-actions-opening-line-height: 1.35;
 $suggested-actions-undo-target-size: 44px;
 $suggested-actions-tag-mark-size: 20px;
+// Matches ROW_COLLAPSE_MILLISECONDS in suggested-actions.jsx, which waits this long before the row leaves the list.
+$suggested-actions-collapse-duration: 280ms;
 
 .widget-suggested-actions {
   container-type: inline-size;
@@ -159,6 +162,49 @@ $suggested-actions-tag-mark-size: 20px;
     font-size: $smaller-font-size;
     margin: 0;
     padding: $sp-lg;
+
+    p {
+      margin: 0;
+    }
+
+    p + p {
+      margin-top: $sp-sm;
+    }
+  }
+
+  // While the first suggestions load: a spinner beside "Exploring untagged notes…" and the rating's progress.
+  .suggested-actions-message.suggested-actions-message--loading {
+    align-items: center;
+    display: flex;
+    gap: $sp-md;
+  }
+
+  .suggested-actions-message-text {
+    min-width: 0;
+  }
+
+  .suggested-actions-message-detail {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .suggested-actions-spinner {
+    animation: suggested-actions-spin 0.8s linear infinite;
+    border: 3px solid $color-border;
+    border-radius: 50%;
+    border-top-color: $color-blue;
+    flex-shrink: 0;
+    height: 22px;
+    width: 22px;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation-duration: 2.4s;
+    }
+  }
+
+  @keyframes suggested-actions-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   // A page holds three rows in one cell and five in two; should they run taller than the cells, the list scrolls
@@ -185,6 +231,21 @@ $suggested-actions-tag-mark-size: 20px;
 
     &:nth-child(even) {
       background: $color-bg-secondary;
+    }
+
+    // The row pins its measured height inline, then releases it to zero; this transition carries it down.
+    &.suggested-actions-item--collapsing {
+      opacity: 0;
+      overflow: hidden;
+      padding-bottom: 0;
+      padding-top: 0;
+      pointer-events: none;
+      transition: max-height $suggested-actions-collapse-duration ease-in, opacity $suggested-actions-collapse-duration ease-out,
+        padding $suggested-actions-collapse-duration ease-in;
+
+      @media (prefers-reduced-motion: reduce) {
+        transition: opacity $suggested-actions-collapse-duration ease-out;
+      }
     }
   }
 

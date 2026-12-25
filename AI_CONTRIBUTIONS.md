@@ -5,6 +5,41 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Tag suggestion decision log (rejected tags, tagged notes) and collapsing dismissed rows
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/suggested-actions/suggestion-decision-log.js`: an archived "Dashboard Tag Suggestion Decisions" note, one bullet per decision (`- date rejected|applied|undone <noteUuid> tags…`). Devices only append to it with `insertNoteContent({ atEnd: true })`, so decisions made on several devices merge without conflicts. Parses bullets into the applied notes and each note's rejected tags, with undo cancelling the earlier applied bullets.
+- `test/suggestion-decision-log.test.js`: formatting, parsing (undo order, repeats, escaped characters), creating the note once across concurrent appends, and a failed read.
+
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`:
+  - `dismissTagSuggestions` takes each note's offered tags and logs them as rejected.
+  - Applying a tag logs the note as applied, and undo logs `undone`.
+  - `loadTagSuggestions` skips rating applied notes and drops rejected tags from new ratings.
+  - `readStoredTagSuggestions` honors the log too, since another device may have decided after the data note was written.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: a dismissed row (× or Dismiss all) pins its measured height and then collapses to zero. It leaves the list only after both the `ROW_COLLAPSE_MILLISECONDS` delay and the write have finished, and is restored if the write fails.
+- `lib/dashboard/styles/suggested-actions.scss`: `.suggested-actions-item--collapsing` transition (opacity only under reduced motion).
+- `test/suggested-actions-widget.test.js`: the mock app creates and appends to notes; tests for the collapse, rejected and applied/undone bullets, and stored suggestions filtered by the log.
+- `build/compiled.js`: rebuilt.
+
+---
+
+## 2026-12-24 — Suggested Actions shows for the rest of the visit once added; exploring spinner and newly-added empty message
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/hooks/use-suggested-actions-visibility.js`: takes `{ isInLayout, isLayoutKnown }`. New `useAddedThisSession` notices the widget going from absent to present in the saved layout once that layout is known. The widget then shows for the rest of the visit whatever its score, and the hook returns `isAddedThisSession`.
+- `lib/dashboard/dashboard.jsx`: passes whether the layout holds Suggested Actions to the hook, and hands `isNewlyAdded` to the widget cell.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`:
+  - `SuggestedActionsMessage` shows a spinner with "Exploring untagged notes…" while loading, with the rating progress below once rating starts.
+  - A newly added widget that finds nothing says it will show on future visits when it finds notes a tag would help, and, in a second paragraph, that it otherwise hides itself.
+- `lib/dashboard/styles/suggested-actions.scss`: loading layout, spinner with its own keyframes (slowed for reduced motion), and paragraph spacing in messages.
+- `test/suggested-actions-widget.test.js`: tests for the spinner and the newly-added empty message, and for the hook treating only a mid-visit addition as an addition.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-24 — Agenda on WidgetPager; Suggested Actions confidence labels, bulk dismiss, all-pages menus, five rows when two cells tall
 
 **Model:** Claude Opus 5.5
