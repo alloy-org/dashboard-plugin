@@ -59,34 +59,12 @@
     overflow-y: auto;
   }
 
-  /* [Claude claude-opus-4-8] Pagination controls; mirror the Agenda widget's prev/next arrows. */
-  /* Prompt: "Add pagination controls to the Shared Notes module" */
+  // Centers the shared pager under the list.
   .shared-notes-pagination {
-    align-items: center;
     display: flex;
     flex-shrink: 0;
-    gap: $sp-sm;
     justify-content: center;
     padding: $sp-xs 0 0;
-  }
-
-  .shared-notes-page-arrow {
-    background: none;
-    border: none;
-    color: $color-text-secondary;
-    cursor: pointer;
-    font-size: $smaller-font-size;
-    padding: 0 $sp-xs;
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.35;
-    }
-  }
-
-  .shared-notes-page-indicator {
-    color: $color-text-secondary;
-    font-size: $smaller-font-size;
   }
 
   .shared-note-item {

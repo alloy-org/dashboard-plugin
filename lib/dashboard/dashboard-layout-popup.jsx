@@ -4,11 +4,11 @@
  * Task: Dashboard layout popup with tabbed Components/Sizing interface
  * Prompt summary: "rename dashboard-config-popup to dashboard-layout-popup; add sizing tab for width and vertical tile count per component"
  */
-import { LAYOUT_PROFILES, getProfileById, sizingFromProfile } from "layout-profiles";
-import { useLayoutEffect, useState, useRef } from "react";
-import { WIDGET_REGISTRY } from "dashboard/layout-profiles";
+import { getProfileById, GRID_COLUMN_COUNT, gridWidthFromComponent, LAYOUT_PROFILES, MINIMUM_WIDGET_WIDTH,
+  sizingFromProfile, WIDGET_REGISTRY } from "dashboard/layout-profiles";
+import { useLayoutEffect, useRef, useState } from "react";
+import "styles/dashboard-layout-popup.scss";
 import { snapDashboardAction } from "util/plausible";
-import "styles/dashboard-layout-popup.scss"
 
 // How long a moved row stays highlighted; must match the highlight animation in dashboard-layout-popup.scss.
 const MOVED_ROW_HIGHLIGHT_MILLISECONDS = 2000;
@@ -46,8 +46,7 @@ function deriveInitialIds(currentLayout, excludeWidgetIds) {
 }
 
 // ------------------------------------------------------------------------------------------
-// @desc Each widget's starting width and height in the Sizing tab: registry defaults, overlaid with the saved layout,
-//   with a saved width outside the widget's min/max horizontal tiles brought inside them.
+// @desc Initialize the Sizing tab from registry defaults and each widget's supported saved dimensions.
 // @param {Array<Object>|*} currentLayout - The saved layout; anything but an array is treated as empty.
 // @param {Array<string>} excludeWidgetIds - Widgets left out of the popup.
 // @returns {Object} Map of widgetId to { gridWidthSize, gridHeightSize }.
@@ -56,20 +55,14 @@ function deriveInitialSizing(currentLayout, excludeWidgetIds) {
   const sizing = {};
   WIDGET_REGISTRY.filter(w => !excluded.has(w.widgetId)).forEach(w => {
     sizing[w.widgetId] = {
-      gridWidthSize: w.defaultGridWidthSize || 1,
+      gridWidthSize: w.defaultGridWidthSize || MINIMUM_WIDGET_WIDTH,
       gridHeightSize: 1,
     };
   });
   const layoutArray = Array.isArray(currentLayout) ? currentLayout : [];
-  layoutArray.forEach(c => {
-    if (sizing[c.widgetId]) {
-      const widget = getWidget(c.widgetId);
-      const savedWidth = c.gridWidthSize || sizing[c.widgetId].gridWidthSize;
-      sizing[c.widgetId] = {
-        gridWidthSize: Math.min(widget.maxHorizontalTiles || 4, Math.max(widget.minHorizontalTiles || 1, savedWidth)),
-        gridHeightSize: c.gridHeightSize || 1,
-      };
-    }
+  layoutArray.forEach(component => {
+    if (!sizing[component.widgetId]) return;
+    sizing[component.widgetId] = { gridHeightSize: component.gridHeightSize || 1, gridWidthSize: gridWidthFromComponent(component) };
   });
   return sizing;
 }
@@ -205,8 +198,7 @@ function LayoutSection({ sectionId, label, icon, items, ctx }) {
 // ── Sizing tab render helpers ─────────────────────────────────────────────────────────
 
 // ------------------------------------------------------------------------------------------
-// @desc Render one rendered widget's row in the Sizing tab: its width and vertical tile selects, followed by up/down
-//   buttons that shift the widget within the rendered list.
+// @desc Render a Sizing row with the widget's explicit width choices or its full range, height and reorder controls.
 // @param {Object} props
 //   - {string} widgetId - The widget this row sizes.
 //   - {number} position - The widget's index in the rendered list.
@@ -218,12 +210,11 @@ function LayoutSection({ sectionId, label, icon, items, ctx }) {
 function SizingItem({ widgetId, position, renderedCount, sizing, onSizingChange, onMoveRendered }) {
   const widget = getWidget(widgetId);
   if (!widget) return null;
-  const minWidth = widget.minHorizontalTiles || 1;
-  const maxWidth = widget.maxHorizontalTiles || 4;
-  const storedWidth = sizing[widgetId]?.gridWidthSize ?? widget.defaultGridWidthSize ?? 1;
-  const currentWidth = Math.min(maxWidth, Math.max(minWidth, storedWidth));
+  const minWidth = widget.minHorizontalTiles || MINIMUM_WIDGET_WIDTH;
+  const maxWidth = widget.maxHorizontalTiles || GRID_COLUMN_COUNT;
+  const currentWidth = sizing[widgetId]?.gridWidthSize ?? widget.defaultGridWidthSize ?? MINIMUM_WIDGET_WIDTH;
   const currentHeight = sizing[widgetId]?.gridHeightSize ?? 1;
-  const widthOptions = Array.from({ length: maxWidth - minWidth + 1 }, (_, offset) => minWidth + offset);
+  const widthOptions = widget.gridWidthOptions ?? Array.from({ length: maxWidth - minWidth + 1 }, (_, offset) => minWidth + offset);
   const maxHeight = widget.maxVerticalTiles || 2;
 
   return (

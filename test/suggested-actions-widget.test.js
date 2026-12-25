@@ -10,8 +10,9 @@ import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
 import { WidgetSizeContext } from "dashboard/widget-wrapper";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 
-const { default: SuggestedActionsWidget, defaultSelectedTags, pagerEntries, suggestionMetaText,
+const { default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, suggestionMetaText, tagBadgeDetails,
   tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
+const { pagerEntries } = await import("dashboard/widget-pager");
 
 // ----------------------------------------------------------------------------------------------
 // @desc A mock app whose Suggested Actions data note holds a fresh catalog and the given waiting suggestions, one note
@@ -76,7 +77,7 @@ describe("SuggestedActionsWidget", () => {
     await settle();
     expect(container.textContent).toContain("Launch notes");
     expect(container.textContent).toContain("Opening of Launch notes");
-    expect(container.textContent).toContain("1 note could use a tag");
+    expect(container.textContent).toContain("Found 1 note you might want to tag for improved browsing");
     const checkboxes = [...container.querySelectorAll(".suggested-actions-tag-chip input")];
     expect(checkboxes.map(checkbox => checkbox.checked)).toEqual([true, false]);
     expect(container.querySelector(".suggested-actions-apply-button").textContent).toBe("Apply tagacme");
@@ -97,12 +98,26 @@ describe("SuggestedActionsWidget", () => {
     expect(container.querySelector(".suggested-actions-apply-button")).not.toBeNull();
   });
 
+  it("renders a note's opening from its markdown, reading it for a suggestion stored without it", async () => {
+    const app = appWithStoredSuggestions(1);
+    const getNoteContent = app.getNoteContent;
+    app.getNoteContent = jest.fn(async ({ uuid }) => (uuid === "note-1" ? "# Launch notes\n**Ship** the _beta_" : getNoteContent({ uuid })));
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const opening = container.querySelector(".suggested-actions-opening");
+    expect(opening.querySelector("strong").textContent).toBe("Ship");
+    expect(opening.querySelector("em").textContent).toBe("beta");
+    expect(opening.textContent).not.toContain("Launch notes");
+    await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+    await settle();
+  });
+
   it("shows three rows when they fit on one page", async () => {
     const app = appWithStoredSuggestions(3);
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(3);
-    expect(container.querySelector(".suggested-actions-pager")).toBeNull();
+    expect(container.querySelector(".widget-pager")).toBeNull();
     // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
     await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
     await settle();
@@ -115,7 +130,7 @@ describe("SuggestedActionsWidget", () => {
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(3);
     expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–3 of 7");
     expect(container.querySelector('[aria-current="page"]').textContent).toBe("1");
-    expect(container.textContent).toContain("7 notes could use a tag");
+    expect(container.textContent).toContain("Found 7 notes you might want to tag for improved browsing");
 
     await act(async () => { container.querySelector('[aria-label="Next page"]').click(); });
     expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("4–6 of 7");
@@ -128,7 +143,7 @@ describe("SuggestedActionsWidget", () => {
     await settle();
     expect(app.addNoteTag).toHaveBeenCalledTimes(3);
     expect(container.querySelectorAll(".suggested-actions-item--applied")).toHaveLength(3);
-    expect(container.textContent).toContain("4 notes could use a tag");
+    expect(container.textContent).toContain("Found 4 notes you might want to tag for improved browsing");
   });
 
   it("shows three rows per cell of height, so six on a page when the widget is two cells tall", async () => {
@@ -171,8 +186,9 @@ describe("SuggestedActionsWidget", () => {
     const app = appWithStoredSuggestions(1, { bestRating: 74 });
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
-    expect(container.textContent).toContain("1 note with a possible tag");
-    expect(container.querySelector(".suggested-actions-tag-rating").textContent).toBe("74 · best guess");
+    expect(container.textContent).toContain("Found 1 note with a possible tag");
+    // The catalog holds work/acme on two notes, so its badge shows that count rather than the relevance.
+    expect(container.querySelector(".suggested-actions-tag-rating").textContent).toBe("2 · best guess");
     expect(container.querySelector(".suggested-actions-apply-button--tentative")).not.toBeNull();
   });
 
@@ -224,6 +240,25 @@ describe("tag chips", () => {
     expect(tagChipTitle({ modelRating: 80, rating: 76, tag: "music" }))
       .toBe("music · Relevance: 76 of 100 (decision model rated 80; 4 off for a better-rated sub-tag)");
     expect(tagChipTitle({ rating: 70, tag: "music" })).toBe("music · Relevance: 70 of 100");
+  });
+
+  it("shows how many notes carry a tag, explaining the count and the relevance, or the relevance for a tag without notes", () => {
+    const counted = tagBadgeDetails({ noteCount: 14, rating: 93, tag: "work/content" });
+    expect(counted.badgeText).toBe("14");
+    expect(counted.tooltipHtml).toContain("<strong>14</strong> notes you updated in the past 90 days are tagged <code>work/content</code>");
+    expect(counted.tooltipHtml).toContain("Relevance: 93 of 100</strong> · Excellent match");
+    const newTag = tagBadgeDetails({ isNewTag: true, noteCount: 0, rating: 81, tag: "recipes<b>" });
+    expect(newTag.badgeText).toBe("81");
+    expect(newTag.tooltipHtml).toContain("<code>recipes&lt;b&gt;</code>");
+    expect(newTag.tooltipHtml).toContain("Strong match");
+    expect(tagBadgeDetails({ rating: 64, tag: "health" }).badgeText).toBe("64");
+  });
+
+  it("labels relevance in words, and colors it from pale yellow to deep green", () => {
+    expect([100, 95, 90, 85, 72, 60, 40].map(relevanceLabel)).toEqual(["Exact match", "Exact match", "Excellent match", "Strong match",
+      "Good match", "Fair match", "Weak match"]);
+    expect(relevanceBadgeColors(40)).toEqual({ background: "hsl(52 62% 80%)", color: "#1d2125" });
+    expect(relevanceBadgeColors(100)).toEqual({ background: "hsl(140 62% 28%)", color: "#ffffff" });
     expect(tagChipTitle({ isNewTag: true, modelRating: 90, rating: 90, tag: "recipes" })).toContain("creates this new tag");
   });
 
@@ -247,7 +282,7 @@ describe("tag chips", () => {
     const chip = container.querySelector(".suggested-actions-tag-chip--new");
     expect(chip.textContent).toContain("new tag");
     expect(chip.querySelector("input").checked).toBe(false);
-    expect(chip.getAttribute("title")).toContain("Relevance: 92 of 100");
+    expect(chip.querySelector(".suggested-actions-tag-name").getAttribute("title")).toContain("Relevance: 92 of 100");
     act(() => root.unmount());
     container.remove();
   });

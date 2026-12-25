@@ -8,7 +8,7 @@ import { shouldShowSuggestedActions, suggestionScore, suggestionsByScore,
 import { componentsWithSuggestedActions, rowStartIndexesFromComponents,
   widgetIdsKeepingSuggestedActions } from "dashboard/suggested-actions/suggested-actions-placement";
 import { LAYOUT_PROFILES, WIDGET_REGISTRY } from "dashboard/layout-profiles";
-import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent,
+import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent, openingMarkdownFromContent,
   openTaskCountFromContent, recordSuggestionsSeen } from "dashboard/suggested-actions/suggested-actions-service";
 import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
   RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
@@ -227,19 +227,40 @@ describe("score and visibility", () => {
 });
 
 describe("placement", () => {
+  // ----------------------------------------------------------------------------------------------
+  // @desc Place the supplied widgets with their saved widths and report their order on the dashboard.
+  // @param {string[]} widgetIds - The saved widget order.
+  // @param {number[]} widths - Column counts in the same order.
+  // @param {boolean|null} isShown - Whether Suggested Actions is visible on this load.
+  // @returns {string[]} The visible widget ids.
   const placedIds = (widgetIds, widths, isShown = true) => {
-    const components = widgetIds.map((widgetId, index) => ({ gridWidthSize: widgetId === "suggested-actions" ? 4 : widths[index], widgetId }));
-    return componentsWithSuggestedActions(components, isShown).map(component => component.widgetId);
+    const components = widgetIds.map((widgetId, index) => ({ gridWidthSize: widths[index], widgetId }));
+    const placedComponents = componentsWithSuggestedActions(components, isShown);
+    return placedComponents.map(component => component.widgetId);
   };
 
+  // ----------------------------------------------------------------------------------------------
+  // @desc A full row remains the default when the saved layout omits the width or contains an unsupported value.
   it("shows the widget full width where the user put it when that starts a row, and leaves it out when hidden", () => {
     const widgetIds = ["planning", "agenda", "suggested-actions", "quotes"];
     expect(placedIds(widgetIds, [2, 2, 4, 2])).toEqual(widgetIds);
     expect(placedIds(widgetIds, [2, 2, 4, 2], false)).toEqual(["planning", "agenda", "quotes"]);
     expect(placedIds(widgetIds, [2, 2, 4, 2], null)).toEqual(["planning", "agenda", "quotes"]);
     expect(placedIds(["planning", "agenda"], [2, 2])).toEqual(["planning", "agenda"]);
-    const placed = componentsWithSuggestedActions([{ gridWidthSize: 2, widgetId: "suggested-actions" }], true);
-    expect(placed[0]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 4, widgetId: "suggested-actions" });
+    for (const gridWidthSize of [undefined, 1, 3]) {
+      const placed = componentsWithSuggestedActions([{ gridWidthSize, widgetId: "suggested-actions" }], true);
+      expect(placed[0]).toMatchObject({ gridHeightSize: 1, gridWidthSize: 4, widgetId: "suggested-actions" });
+    }
+  });
+
+  // ----------------------------------------------------------------------------------------------
+  // @desc Two-column placement should share a row without moving later widgets ahead of Suggested Actions.
+  it("keeps a two-column widget in its saved slot beside another two-column widget", () => {
+    const widgetIds = ["planning", "suggested-actions", "agenda"];
+    expect(placedIds(widgetIds, [2, 2, 2])).toEqual(widgetIds);
+    expect(placedIds(widgetIds, [2, 2, 2], false)).toEqual(["planning", "agenda"]);
+    const saved = { gridHeightSize: 2, gridWidthSize: 2, settings: { example: true }, widgetId: "suggested-actions" };
+    expect(componentsWithSuggestedActions([saved], true)).toEqual([saved]);
   });
 
   it("completes a partly filled row with the next widgets that fit before placing the widget", () => {
@@ -268,9 +289,11 @@ describe("placement", () => {
     expect(rowStartIndexesFromComponents(components)).toEqual([0, 1, 3, 4]);
   });
 
-  it("is full width only, and every profile puts it third, under a first row of two 2-wide widgets", () => {
+  // ----------------------------------------------------------------------------------------------
+  // @desc Keep the registry default and all preset layouts full width.
+  it("defaults to four columns in the registry and in the third slot of every profile", () => {
     const registryEntry = WIDGET_REGISTRY.find(widget => widget.widgetId === "suggested-actions");
-    expect(registryEntry).toMatchObject({ defaultGridWidthSize: 4, maxHorizontalTiles: 4, minHorizontalTiles: 4 });
+    expect(registryEntry).toMatchObject({ defaultGridWidthSize: 4, maxHorizontalTiles: 4, minHorizontalTiles: 2 });
     expect(WIDGET_REGISTRY.filter(widget => !widget.debugOnly).map(widget => widget.widgetId).indexOf("suggested-actions")).toBe(2);
     LAYOUT_PROFILES.forEach(profile => {
       expect(profile.widgets[2]).toEqual({ gridWidthSize: 4, widgetId: "suggested-actions" });
@@ -295,7 +318,7 @@ describe("loading and applying suggestions", () => {
     });
     const loaded = await loadTagSuggestions(app, { candidateFinder, catalogReader, endpointFactory: async () => endpoint, now: NOW });
     expect(loaded.suggestions).toHaveLength(1);
-    expect(loaded.suggestions[0].recommendations).toEqual([{ modelRating: 100, rating: 100, tag: "work/acme" }]);
+    expect(loaded.suggestions[0].recommendations).toEqual([{ modelRating: 100, noteCount: 3, rating: 100, tag: "work/acme" }]);
     expect(loaded.suggestions[0]).toMatchObject({ excerpt: "Draft the launch email", taskCount: 1 });
     expect(loaded.suggestions[0].seenCount).toBe(0);
 
@@ -314,5 +337,14 @@ describe("loading and applying suggestions", () => {
     expect(excerpt).toBe("Plan Call Dana Bold idea");
     expect(displayExcerptFromContent("# Plan\nCall Dana", "Plan")).toBe("Call Dana");
     expect(openTaskCountFromContent("- [ ] One\n  - [ ] Two\n- [x] Done\n- Not a task")).toBe(2);
+  });
+
+  it("keeps a note's opening as markdown, without its name heading, task comments, or images", () => {
+    const content = "\n# Plan\n## Goals\n- [ ] **Call** Dana <!-- {\"uuid\":\"x\"} -->\n![chart](https://example.com/a.png){\"width\":10}\nNext";
+    expect(openingMarkdownFromContent(content, "Plan")).toBe("## Goals\n- [ ] **Call** Dana \n\nNext");
+    expect(openingMarkdownFromContent("# Other\nText", "Plan")).toBe("# Other\nText");
+    expect(openingMarkdownFromContent(null, "Plan")).toBe("");
+    const longLines = Array.from({ length: 30 }, (_unused, index) => `Line ${ index } ${ "x".repeat(60) }`).join("\n");
+    expect(openingMarkdownFromContent(longLines, "Plan").split("\n")).toHaveLength(6);
   });
 });

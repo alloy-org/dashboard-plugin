@@ -5,6 +5,53 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Optional two-column width for Suggested Actions
+
+**Model** OpenAI GPT-6
+
+- `lib/dashboard/layout-profiles.js` and `lib/dashboard/dashboard-layout-popup.jsx` — Added width choices of 2 and 4 columns and kept 4 as the default in every layout. The menu and grid use the same rule for saved widths.
+- `lib/dashboard/suggested-actions/suggested-actions-placement.js` — Kept two-column widgets in their saved position and reserved the row-filling behavior for full width.
+- `test/app.test.js` and `test/suggested-actions.test.js` — Covered width selection, saving, reopening, resetting, side-by-side placement and unsupported widths.
+- `lib/dashboard/layout-profiles.js`, `lib/dashboard/dashboard-layout-popup.jsx` and `lib/dashboard/suggested-actions/suggested-actions-placement.js` — Shared the dashboard column count and minimum widget width across registry limits, saved width validation, sizing controls and placement.
+- `test/production-plugin.test.js` — Checked the compiled dashboard grid against the JavaScript column count.
+- `build/compiled.js` — Rebuilt the production plugin.
+
+---
+
+## 2026-12-24 — Shared widget pager; Suggested Actions tag counts, two-line openings, new summary copy
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/dashboard/widget-pager.jsx`: `WidgetPager` (chevrons, page numbers, elided gaps) and `pagerEntries`, moved here from Suggested Actions.
+- `lib/dashboard/styles/widget-pager.scss`: medium 28px targets, with the current page filled in the banner color.
+
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`:
+  - The footer is one line: the shown range plus `WidgetPager`. The "N more notes to rate" line is gone; that count is now in the Refresh button's hover text, and a rating error shows in the summary band.
+  - The summary reads "Found N notes you might want to tag for improved browsing".
+  - The tag badge shows the count of notes carrying the tag (or the relevance, for a new tag). It is colored yellow to deep green by relevance (`relevanceBadgeColors`).
+  - Hovering the badge opens an immediate tippy tooltip (`tagBadgeDetails`, `relevanceLabel`). The slower native relevance title moved to the tag name.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`: `readStoredTagSuggestions` adds each recommendation's `noteCount` from the cached tag catalog (`_noteCountByTag`), without adding note writes.
+- `lib/dashboard/styles/suggested-actions.scss`:
+  - The opening is clamped to two lines with an ellipsis (it is cut at the same height when it can't end in one); the fade mask is gone.
+  - The footer is a single compact row, and the old pager styles were removed.
+- `lib/dashboard/shared-notes.jsx`, `lib/dashboard/styles/shared-notes.scss`: Shared Notes now uses `WidgetPager`.
+- `test/suggested-actions-widget.test.js`, `test/suggested-actions.test.js`: new copy, count badge, tooltip, relevance color/label tests, and `noteCount` on loaded recommendations.
+
+---
+
+## 2026-12-24 — Suggested Actions: always 3 rows per page, note opening rendered as markdown
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx` — Removed `useFittingPageSize`. A page now always holds `SUGGESTIONS_PER_CELL_HEIGHT` rows per cell of height. The old version shrank to 2 rows after one overflow and never grew back, because the widget shrinks to fit its content. The new `NoteOpening` renders the note's opening markdown with `amplenoteMarkdownRenderBlock`. It falls back to the plain excerpt.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js` — Added `openingMarkdownFromContent`: whole lines up to about 400 characters, without task comments, images, or a heading that repeats the note's name. It is stored as `openingMarkdown` when a note is rated. `readStoredTagSuggestions` reads note content for suggestions stored without it.
+- `lib/dashboard/styles/suggested-actions.scss` — `.suggested-actions-opening` is clipped at 30px with a fade-out mask, and block elements are flattened to text size. Row and summary padding went from 12px to 8px, so 3 rows fit in a one-cell widget (420px max). If rows run taller, the list scrolls instead of dropping a row.
+- `test/suggested-actions.test.js`, `test/suggested-actions-widget.test.js` — Tests for `openingMarkdownFromContent` and the rendered opening.
+- Tag chips get a focus ring only for keyboard focus (`:has(input:focus-visible)`), so a chip just unselected by a click carries no blue ring. The unselected `#`/`+` mark is a neutral gray, not the action-tinted blue.
+
+---
+
 ## 2026-12-24 — Suggested Actions: full width only, shown at the user's position when its suggestions score 100+
 
 **Model:** Claude Opus 5.5

@@ -8,6 +8,7 @@ import { avatarTextFromName, findCollaboratorUpdatedNotes,
   lastUpdatedLabelFromMs, orderNotesPinnedFirst } from "shared-notes-service";
 import "styles/shared-notes.scss";
 import { logIfEnabled } from "util/log";
+import WidgetPager from "widget-pager";
 import WidgetWrapper from "widget-wrapper";
 
 const ALL_SHARERS = "";
@@ -158,29 +159,14 @@ function SharerFilter({ onSelectSharer, selectedSharer, sharerNames, tasksToggle
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc Pagination controls shown only when the list spans more than one page.
-// @param {Object} props - { currentPage, onPageChange, totalPages }. `onPageChange` receives an
-//   updater fn (setPage-compatible).
-// @returns {JSX.Element|null} Prev/indicator/next controls, or null for a single page.
-// [Claude claude-opus-4-8] Task: pagination controls for the Shared Notes module
-// Prompt: "Add pagination controls to the Shared Notes module"
+// @desc The shared pager, centered under the list, shown only when the list spans more than one page.
+// @param {Object} props - { currentPage, onPageChange, totalPages }. `onPageChange` receives the zero-based page chosen.
+// @returns {JSX.Element|null} The pager, or null for a single page.
 function SharedNotesPagination({ currentPage, onPageChange, totalPages }) {
   if (totalPages <= 1) return null;
   return (
     <div className="shared-notes-pagination">
-      <button
-        className="shared-notes-page-arrow"
-        type="button"
-        onClick={() => onPageChange(p => Math.max(0, p - 1))}
-        disabled={currentPage === 0}
-      >{'◀'}</button>
-      <span className="shared-notes-page-indicator">{`${ currentPage + 1 } / ${ totalPages }`}</span>
-      <button
-        className="shared-notes-page-arrow"
-        type="button"
-        onClick={() => onPageChange(p => Math.min(totalPages - 1, p + 1))}
-        disabled={currentPage >= totalPages - 1}
-      >{'▶'}</button>
+      <WidgetPager label="Shared note pages" onPageChange={onPageChange} pageCount={totalPages} pageIndex={currentPage} />
     </div>
   );
 }

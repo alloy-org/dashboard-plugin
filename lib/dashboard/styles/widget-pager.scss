@@ -1,0 +1,59 @@
+// The pager widgets share under a paged list: chevron steps and page numbers at a 28px target, the current page filled
+// with the banner color. The widget that places it decides where it sits; the pager only lays out its own buttons.
+
+@use 'theme-tokens' as *;
+
+$widget-pager-target-size: 28px;
+
+.widget-pager {
+  align-items: center;
+  display: inline-flex;
+  gap: $sp-xs;
+
+  .widget-pager-step,
+  .widget-pager-number {
+    align-items: center;
+    background: none;
+    border: none;
+    border-radius: $radius-sm;
+    color: $color-text;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: $default-font-size;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    height: $widget-pager-target-size;
+    justify-content: center;
+    min-width: $widget-pager-target-size;
+    padding: 0 $sp-xs;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, $color-text 8%, transparent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid $color-accent;
+      outline-offset: 1px;
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.35;
+    }
+  }
+
+  .widget-pager-number.widget-pager-number--current {
+    background: $color-bg-banner;
+    color: $color-text-on-banner;
+    cursor: default;
+  }
+
+  .widget-pager-gap {
+    color: $color-text-secondary;
+    padding: 0 2px;
+  }
+
+  .widget-pager-chevron {
+    flex-shrink: 0;
+  }
+}

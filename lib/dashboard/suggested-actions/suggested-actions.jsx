@@ -4,28 +4,37 @@
 // note with the tags it already has, the tags that fit it as toggles with the best one selected (unless applying it
 // would create a new tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are
 // ordered by score and paged, three to a page per cell of height the user gave the widget (six when it is two cells
-// tall), fewer when its height fits fewer, with numbered pages in the footer. A row that stays on screen for ten seconds
+// tall), with the shared pager in the footer. Under each note's name its opening is rendered as markdown, clipped to
+// two lines. Each tag shows how many notes carry it, on a badge whose color runs from yellow to deep green with its
+// relevance; hovering the badge explains both at once. A row that stays on screen for ten seconds
 // while the dashboard is visible is counted as seen once per load, which lowers its score on later loads.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
+import DashboardTippy from "dashboard/dashboard-tooltip-tippy";
 import "dashboard/styles/suggested-actions.scss";
 import { SEEN_DWELL_MILLISECONDS, suggestionsByScore } from "dashboard/suggested-actions/suggested-actions-score";
 import { applySuggestedTags, dismissTagSuggestion, loadTagSuggestionsOnce, recordSuggestionsSeen,
   undoAppliedTags } from "dashboard/suggested-actions/suggested-actions-service";
 import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
+import WidgetPager from "dashboard/widget-pager";
 import WidgetWrapper, { WidgetSizeContext } from "dashboard/widget-wrapper";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { amplenoteMarkdownRenderBlock } from "util/amplenote-markdown-render";
 import { logIfEnabled } from "util/log";
 
-// Page numbers the pager shows at most before it elides the ones far from the current page.
-const MAXIMUM_PAGE_NUMBERS_SHOWN = 5;
-// Rows on a page per cell of height the widget has: the most a page holds, before the widget has measured how many
-// fit, and on a phone, where the widget grows to its content.
+// Rows on a page per cell of height the widget has. The rows are compact enough for a page to fit its cell; should one
+// run taller, the list scrolls rather than dropping a row from the page.
 export const SUGGESTIONS_PER_CELL_HEIGHT = 3;
 const DAY_MILLISECONDS = 86400000;
 const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// The words for how well a tag fits, by the lowest relevance each applies from, following the rating rubric's steps.
+const RELEVANCE_LABELS = [[95, "Exact match"], [90, "Excellent match"], [80, "Strong match"], [70, "Good match"], [60, "Fair match"],
+  [0, "Weak match"]];
+// The relevance at which a badge is at its palest yellow, and the one at which it reaches its deepest green.
+const RELEVANCE_COLOR_LOWEST = 50;
+const RELEVANCE_COLOR_HIGHEST = 100;
 
 // ----------------------------------------------------------------------------------------------
 // @desc Render the Suggested Actions widget. The suggestions the dashboard read when placing the widget are shown at
@@ -42,10 +51,8 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
   const statusFor = suggestion => noteStates[suggestion.noteUuid]?.status || null;
   const visibleSuggestions = orderedSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.dismissed);
   const openSuggestions = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied);
-  const listRef = useRef(null);
   const cellSizing = useContext(WidgetSizeContext);
-  const maximumPageSize = SUGGESTIONS_PER_CELL_HEIGHT * Math.max(1, Number(cellSizing?.gridHeightSize) || 1);
-  const pageSize = useFittingPageSize(listRef, visibleSuggestions.length, maximumPageSize);
+  const pageSize = SUGGESTIONS_PER_CELL_HEIGHT * Math.max(1, Number(cellSizing?.gridHeightSize) || 1);
   const [pageIndex, setPageIndex] = useState(0);
   const pageCount = Math.max(1, Math.ceil(visibleSuggestions.length / pageSize));
   const shownPageIndex = Math.min(pageIndex, pageCount - 1);
@@ -79,12 +86,12 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
       {result ? (
         <SuggestedActionsSummary applyAllCount={shownOpenSuggestions.length >= 2 ? shownOpenSuggestions.length : 0}
           isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} onApplyAll={applyAllShown}
-          onRefresh={refresh} openCount={openSuggestions.length} />
+          onRefresh={refresh} openCount={openSuggestions.length} ratingError={result.ratingError} unratedCount={result.unratedCount} />
       ) : null}
       {error || result === null || !visibleSuggestions.length ? (
         <SuggestedActionsMessage error={error} progress={progress} result={result} />
       ) : (
-        <ul className="suggested-actions-list" ref={listRef}>
+        <ul className="suggested-actions-list">
           {shownSuggestions.map(suggestion => (
             <TagSuggestionRow app={app} key={suggestion.noteUuid} noteState={noteStates[suggestion.noteUuid] || null}
               onApply={applySuggestion} onDismiss={dismissSuggestion} onToggleTag={toggleTag} onUndo={undoSuggestion}
@@ -94,7 +101,7 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
       )}
       {result ? (
         <SuggestedActionsFooter itemCount={visibleSuggestions.length} onPageChange={setPageIndex} pageCount={pageCount}
-          pageIndex={shownPageIndex} pageSize={pageSize} result={result} />
+          pageIndex={shownPageIndex} pageSize={pageSize} />
       ) : null}
     </WidgetWrapper>
   );
@@ -110,27 +117,6 @@ export function defaultSelectedTags(suggestion) {
   const existingTopRecommendations = topRecommendations.filter(recommendation => !recommendation.isNewTag);
   const topTags = existingTopRecommendations.map(({ tag }) => tag);
   return new Set(topTags);
-}
-
-// ----------------------------------------------------------------------------------------------
-// @desc The pages the pager names, as zero-based indexes, with null where a run of pages is elided. Up to
-//   MAXIMUM_PAGE_NUMBERS_SHOWN pages are all named; past that the first, the last, and the current page with its
-//   neighbors are.
-// @param {number} pageIndex - The current page, from 0.
-// @param {number} pageCount - Pages there are.
-// @returns {Array<number|null>} Such as [0, null, 4, 5, 6, null, 9].
-export function pagerEntries(pageIndex, pageCount) {
-  const allIndexes = Array.from({ length: pageCount }, (_unused, index) => index);
-  if (pageCount <= MAXIMUM_PAGE_NUMBERS_SHOWN) return allIndexes;
-  const namedIndexes = allIndexes.filter(index => index === 0 || index === pageCount - 1 || Math.abs(index - pageIndex) <= 1);
-  const entries = [];
-  namedIndexes.forEach((index, position) => {
-    const previousIndex = namedIndexes[position - 1];
-    if (position > 0 && index - previousIndex === 2) entries.push(previousIndex + 1);
-    else if (position > 0 && index - previousIndex > 2) entries.push(null);
-    entries.push(index);
-  });
-  return entries;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -171,59 +157,62 @@ export function tagChipTitle({ isNewTag, modelRating, rating, tag }) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc A chevron for the pager's Previous or Next button, drawn in the button's text color.
-// @param {object} props - { direction }: "previous" or "next".
-// @returns {JSX.Element} The icon.
-function PagerChevron({ direction }) {
-  const points = direction === "previous" ? "15 5 8 12 15 19" : "9 5 16 12 9 19";
-  return (
-    <svg aria-hidden="true" className="suggested-actions-page-chevron" fill="none" height="22" stroke="currentColor"
-      strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" viewBox="0 0 24 24" width="22">
-      <polyline points={points} />
-    </svg>
-  );
+// @desc The words for how well a tag fits a note, from its relevance.
+// @param {number} rating - The tag's 0–100 relevance.
+// @returns {string} Such as "Strong match".
+export function relevanceLabel(rating) {
+  const [, label] = RELEVANCE_LABELS.find(([lowestRating]) => rating >= lowestRating);
+  return label;
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The bar under the list: what is still to rate or failed, and, when there is more than one page, the rows
-//   shown out of all of them ("1–3 of 5"), Previous, the page numbers with the current one filled, and Next. Renders
-//   nothing when it has neither.
-// @param {object} props - { itemCount, onPageChange, pageCount, pageIndex, pageSize, result }.
-// @returns {JSX.Element|null} The footer.
-function SuggestedActionsFooter({ itemCount, onPageChange, pageCount, pageIndex, pageSize, result }) {
-  const statusParts = [];
-  if (result.unratedCount > 0) statusParts.push(`${ result.unratedCount } more note${ result.unratedCount === 1 ? "" : "s" } to rate on refresh.`);
-  if (result.ratingError) statusParts.push(`Rating stopped: ${ result.ratingError }`);
-  const statusText = statusParts.join(" ");
-  if (!statusText && pageCount <= 1) return null;
+// @desc The colors of a tag's badge, by its relevance: pale yellow at RELEVANCE_COLOR_LOWEST and below, through green,
+//   to a deep green at RELEVANCE_COLOR_HIGHEST, with white text once the fill is dark enough to need it.
+// @param {number} rating - The tag's 0–100 relevance.
+// @returns {object} { background, color }, as inline style values.
+export function relevanceBadgeColors(rating) {
+  const range = RELEVANCE_COLOR_HIGHEST - RELEVANCE_COLOR_LOWEST;
+  const strength = Math.min(1, Math.max(0, (rating - RELEVANCE_COLOR_LOWEST) / range));
+  const hue = Math.round(52 + strength * 88);
+  const lightness = Math.round(80 - strength * 52);
+  const background = `hsl(${ hue } 62% ${ lightness }%)`;
+  const color = lightness < 52 ? "#ffffff" : "#1d2125";
+  return { background, color };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc What a tag's badge shows and explains. With a count of the notes that carry the tag, the badge shows the count,
+//   and its explanation leads with what the count is, then the relevance; a tag no note carries yet shows its relevance.
+// @param {object} recommendation - { isNewTag, noteCount, rating, tag }; noteCount is absent when the catalog does
+//   not hold the tag.
+// @returns {object} { badgeText, tooltipHtml }: badgeText is the number shown, tooltipHtml the hover explanation.
+export function tagBadgeDetails({ isNewTag, noteCount, rating, tag }) {
+  const relevanceHtml = `<strong>Relevance: ${ rating } of 100</strong> · ${ relevanceLabel(rating) }`;
+  const escapedTag = _escapedHtml(tag);
+  if (!isNewTag && noteCount > 0) {
+    const countHtml = `<strong>${ noteCount }</strong> note${ noteCount === 1 ? "" : "s" } you updated in the past 90 days `
+      + `${ noteCount === 1 ? "is" : "are" } tagged <code>${ escapedTag }</code>.`;
+    return { badgeText: String(noteCount), tooltipHtml: `<div>${ countHtml }</div><div>${ relevanceHtml }</div>` };
+  }
+  const explanationHtml = isNewTag ? `You don't have <code>${ escapedTag }</code> yet, so the number is how well it fits this note.`
+    : `The number is how well <code>${ escapedTag }</code> fits this note.`;
+  return { badgeText: String(rating), tooltipHtml: `<div>${ explanationHtml }</div><div>${ relevanceHtml }</div>` };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The bar under the list when there is more than one page: the rows shown out of all of them ("1–3 of 5") and
+//   the shared pager.
+// @param {object} props - { itemCount, onPageChange, pageCount, pageIndex, pageSize }.
+// @returns {JSX.Element|null} The footer, or null for a single page.
+function SuggestedActionsFooter({ itemCount, onPageChange, pageCount, pageIndex, pageSize }) {
+  if (pageCount <= 1) return null;
   const firstShown = pageIndex * pageSize + 1;
   const lastShown = Math.min(itemCount, firstShown + pageSize - 1);
   const rangeText = firstShown === lastShown ? `${ firstShown } of ${ itemCount }` : `${ firstShown }–${ lastShown } of ${ itemCount }`;
   return (
     <div className="suggested-actions-footer">
-      {statusText ? <p className="suggested-actions-footer-status" title={statusText}>{statusText}</p> : null}
-      {pageCount > 1 ? <span className="suggested-actions-page-range">{rangeText}</span> : null}
-      {pageCount > 1 ? (
-        <nav aria-label="Suggestion pages" className="suggested-actions-pager">
-          <button aria-label="Previous page" className="suggested-actions-page-step" disabled={pageIndex === 0}
-            onClick={() => onPageChange(pageIndex - 1)} type="button">
-            <PagerChevron direction="previous" /><span className="suggested-actions-page-step-label">Previous</span>
-          </button>
-          <span className="suggested-actions-page-numbers">
-            {pagerEntries(pageIndex, pageCount).map((entry, entryIndex) => (entry === null ? (
-              <span aria-hidden="true" className="suggested-actions-page-gap" key={`gap-${ entryIndex }`}>…</span>
-            ) : (
-              <button aria-current={entry === pageIndex ? "page" : undefined} aria-label={`Page ${ entry + 1 }`}
-                className={`suggested-actions-page-number${ entry === pageIndex ? " suggested-actions-page-number--current" : "" }`}
-                key={entry} onClick={() => onPageChange(entry)} type="button">{entry + 1}</button>
-            )))}
-          </span>
-          <button aria-label="Next page" className="suggested-actions-page-step" disabled={pageIndex >= pageCount - 1}
-            onClick={() => onPageChange(pageIndex + 1)} type="button">
-            <span className="suggested-actions-page-step-label">Next</span><PagerChevron direction="next" />
-          </button>
-        </nav>
-      ) : null}
+      <span className="suggested-actions-page-range">{rangeText}</span>
+      <WidgetPager label="Suggestion pages" onPageChange={onPageChange} pageCount={pageCount} pageIndex={pageIndex} />
     </div>
   );
 }
@@ -243,19 +232,24 @@ function SuggestedActionsMessage({ error, progress, result }) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc The band under the header: how many notes could use a tag, or have only a possible one when every open
-//   suggestion is a best guess, a Refresh button, and Apply all for the rows on this page when two or more are open.
-// @param {object} props - { applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount }: applyAllCount is 0 to
-//   hide Apply all.
+// @desc The band under the header: how many notes were found to tag, or have only a possible tag when every open
+//   suggestion is a best guess, a failed rating's message, a Refresh button whose hover says how many notes are still
+//   to rate, and Apply all for the rows on this page when two or more are open.
+// @param {object} props - { applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount, ratingError,
+//   unratedCount }: applyAllCount is 0 to hide Apply all.
 // @returns {JSX.Element} The band.
-function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount }) {
+function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount, ratingError, unratedCount }) {
   const notesText = `${ openCount } note${ openCount === 1 ? "" : "s" }`;
-  const countText = !openCount ? "No notes waiting for a tag" : isBestGuessOnly ? `${ notesText } with a possible tag` : `${ notesText } could use a tag`;
+  const countText = !openCount ? "No notes waiting for a tag" : isBestGuessOnly ? `Found ${ notesText } with a possible tag`
+    : `Found ${ notesText } you might want to tag for improved browsing`;
+  const refreshTitle = unratedCount > 0 ? `Look for more suggestions (${ unratedCount } more note${ unratedCount === 1 ? "" : "s" } to rate)`
+    : "Look for more suggestions";
   return (
     <div className="suggested-actions-summary">
       <span className="suggested-actions-summary-count">{countText}</span>
+      {ratingError ? <span className="suggested-actions-rating-error" title={ratingError}>Rating stopped: {ratingError}</span> : null}
       <button aria-label="Refresh suggestions" className="suggested-actions-refresh-button" onClick={onRefresh}
-        title="Look for more suggestions" type="button">↻</button>
+        title={refreshTitle} type="button">↻</button>
       {applyAllCount ? (
         <button className="suggested-actions-apply-all" onClick={onApplyAll} type="button">{`Apply all ${ applyAllCount } shown`}</button>
       ) : null}
@@ -265,10 +259,12 @@ function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, o
 
 // ----------------------------------------------------------------------------------------------
 // @desc A recommended tag as a toggle: a check when selected, a + for a tag that does not exist yet, and a #
-//   otherwise; the tag's parents in regular weight and its own name in bold; a "new tag" badge when applying it creates
-//   the tag; then its fit rating, marked as a best guess when no tag fit the note well. Hovering shows the relevance.
+//   otherwise; the tag's parents in regular weight and its own name in bold, which shows its relevance on a lingering
+//   hover; a "new tag" badge when applying it creates the tag; then a badge with how many notes carry the tag (or its
+//   relevance, for a tag no note carries), colored by relevance, marked as a best guess when no tag fit the note well,
+//   and explained by a tooltip the moment it is hovered.
 // @param {object} props - { isBestGuess, isDisabled, isSelected, onToggle, recommendation }: recommendation is
-//   { isNewTag, modelRating, rating, tag }.
+//   { isNewTag, modelRating, noteCount, rating, tag }.
 // @returns {JSX.Element} The chip.
 function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, recommendation }) {
   const { isNewTag, rating, tag } = recommendation;
@@ -276,15 +272,32 @@ function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, recommendation
   const unselectedMark = isNewTag ? "+" : "#";
   const chipClassName = `suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }${
     isNewTag ? " suggested-actions-tag-chip--new" : "" }`;
+  const { badgeText, tooltipHtml } = tagBadgeDetails(recommendation);
   return (
-    <label className={chipClassName} title={tagChipTitle(recommendation)}>
+    <label className={chipClassName}>
       <input checked={isSelected} className="suggested-actions-tag-input" disabled={isDisabled} onChange={onToggle} type="checkbox" />
       <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : unselectedMark}</span>
-      <span className="suggested-actions-tag-name">{parentPath}<strong>{leaf}</strong></span>
+      <span className="suggested-actions-tag-name" title={tagChipTitle(recommendation)}>{parentPath}<strong>{leaf}</strong></span>
       {isNewTag ? <span className="suggested-actions-new-tag-badge">new tag</span> : null}
-      <span className="suggested-actions-tag-rating">{isBestGuess ? `${ rating } · best guess` : rating}</span>
+      <DashboardTippy content={tooltipHtml} delay={0} placement="top">
+        <span className="suggested-actions-tag-rating" style={relevanceBadgeColors(rating)}>
+          {isBestGuess ? `${ badgeText } · best guess` : badgeText}
+        </span>
+      </DashboardTippy>
     </label>
   );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The opening of a note under its name, rendered as markdown and clipped to two lines, ending in an ellipsis
+//   where the text allows it (a table, say, is simply cut off at that height). It is a preview only: its links and footnotes are not interactive, the note's name being the link. A
+//   suggestion whose markdown could not be read shows its plain-text excerpt instead.
+// @param {object} props - { excerpt, openingMarkdown }: the plain-text excerpt, and the opening's markdown.
+// @returns {JSX.Element|null} The opening, or null when the note has none.
+function NoteOpening({ excerpt, openingMarkdown }) {
+  const html = useMemo(() => amplenoteMarkdownRenderBlock(openingMarkdown || excerpt || ""), [excerpt, openingMarkdown]);
+  if (!html.trim()) return null;
+  return <div aria-hidden="true" className="suggested-actions-opening" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -293,7 +306,7 @@ function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, recommendation
 // @param {object} props - { app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
 // @returns {JSX.Element} The list item.
 function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }) {
-  const { excerpt, noteName, noteTags = [], noteUuid, recommendations } = suggestion;
+  const { excerpt, noteName, noteTags = [], noteUuid, openingMarkdown, recommendations } = suggestion;
   const status = noteState?.status || null;
   const isBusy = BUSY_STATUSES.has(status);
   const errorText = noteState?.error ? <p className="suggested-actions-error">{noteState.error}</p> : null;
@@ -328,7 +341,7 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
             title={`Open "${ noteName }"`} type="button">{noteName}</button>
           {noteTags.map(tag => <code className="suggested-actions-note-tag" key={tag}>{tag}</code>)}
         </div>
-        {excerpt ? <p className="suggested-actions-excerpt">{excerpt}</p> : null}
+        <NoteOpening excerpt={excerpt} openingMarkdown={openingMarkdown} />
         <p className="suggested-actions-meta">{suggestionMetaText(suggestion)}</p>
       </div>
       <div aria-label={`Tags for ${ noteName }`} className="suggested-actions-tag-list" role="group">
@@ -347,60 +360,6 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
       {errorText}
     </li>
   );
-}
-
-// ----------------------------------------------------------------------------------------------
-// @desc How many rows fit on a page, up to a maximum. Starting from the maximum, a page that overflows the list loses
-//   a row, and a page with room for its tallest row again gains one, below the smallest size that has overflowed and
-//   never past the maximum. A change of width or of the maximum forgets that bound and starts again from the maximum.
-//   A list as tall as its content, as on a phone, never overflows or has room, so it keeps the maximum.
-// @param {object} listRef - Ref to the list element.
-// @param {number} itemCount - Rows there are to page through.
-// @param {number} maximumPageSize - The most rows a page may hold.
-// @returns {number} Rows per page, at least 1.
-function useFittingPageSize(listRef, itemCount, maximumPageSize) {
-  const [fittedPageSize, setPageSize] = useState(maximumPageSize);
-  const pageSize = Math.min(fittedPageSize, maximumPageSize);
-  const [, setMeasureCount] = useState(0);
-  const overflowSizeRef = useRef(Infinity);
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const rows = [...list.children];
-    const tallestRowHeight = Math.max(0, ...rows.map(row => row.offsetHeight));
-    if (!tallestRowHeight) return;
-    if (list.scrollHeight > list.clientHeight + 1) {
-      if (pageSize > 1) {
-        overflowSizeRef.current = pageSize;
-        setPageSize(pageSize - 1);
-      }
-      return;
-    }
-    const usedHeight = rows.reduce((sum, row) => sum + row.offsetHeight, 0);
-    const hasRoom = list.clientHeight - usedHeight >= tallestRowHeight;
-    const canGrow = itemCount > pageSize && pageSize < maximumPageSize && pageSize + 1 < overflowSizeRef.current;
-    if (hasRoom && canGrow) setPageSize(pageSize + 1);
-  });
-  const hasList = itemCount > 0;
-  useEffect(() => {
-    overflowSizeRef.current = Infinity;
-    setPageSize(maximumPageSize);
-  }, [maximumPageSize]);
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list || typeof ResizeObserver !== "function") return undefined;
-    let lastWidth = list.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (list.clientWidth === lastWidth) return;
-      lastWidth = list.clientWidth;
-      overflowSizeRef.current = Infinity;
-      setPageSize(maximumPageSize);
-      setMeasureCount(count => count + 1);
-    });
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [hasList, listRef, maximumPageSize]);
-  return pageSize;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -513,6 +472,14 @@ function useTagSuggestions(app, { initialSuggestions, reloadCount }) {
     return () => { isActive = false; };
   }, [app, reloadCount]);
   return { error, progress, result };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Text made safe to place in HTML.
+// @param {string} text - Any text, such as a tag.
+// @returns {string} The text with &, <, >, and " escaped.
+function _escapedHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // ----------------------------------------------------------------------------------------------

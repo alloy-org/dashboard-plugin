@@ -627,6 +627,32 @@ describe('DashboardApp', () => {
     });
 
     // ------------------------------------------------------------------------------------------
+    // @desc A width saved while Suggested Actions is hidden persists until the layout is reset.
+    it('offers only two and four columns for Suggested Actions and remembers the saved width', async () => {
+      await mountDashboard(container, root, mockApp);
+      const configureButtons = Array.from(container.querySelectorAll('.dashboard-configure-button'));
+      const layoutButton = configureButtons.find(button => button.textContent.includes('Layout'));
+      const widthSelector = '.dashboard-layout-popup-sizing-item[data-widget-id="suggested-actions"] select';
+      await act(async () => { layoutButton.click(); });
+      const widthSelect = container.querySelector(widthSelector);
+      expect(Array.from(widthSelect.options, option => option.value)).toEqual(['2', '4']);
+      expect(widthSelect.value).toBe('4');
+
+      await act(async () => {
+        widthSelect.value = '2';
+        widthSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => { container.querySelector('.dashboard-layout-popup .config-popup-btn--submit').click(); });
+      const savedLayout = JSON.parse(mockApp.settings.dashboard_elements);
+      expect(savedLayout.find(widget => widget.widgetId === 'suggested-actions').gridWidthSize).toBe(2);
+
+      await act(async () => { layoutButton.click(); });
+      expect(container.querySelector(widthSelector).value).toBe('2');
+      await act(async () => { container.querySelector('.dashboard-layout-popup .config-popup-link').click(); });
+      expect(container.querySelector(widthSelector).value).toBe('4');
+    });
+
+    // ------------------------------------------------------------------------------------------
     // @desc The popup opens on the Sizing tab, and each Sizing row's arrow buttons move it within the rendered list.
     it('opens on the Sizing tab and reorders rows with the up/down buttons', async () => {
       await mountDashboard(container, root, mockApp);
