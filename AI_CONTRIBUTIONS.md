@@ -5,6 +5,24 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Suggested Actions: no new tags for tagged notes, tags ordered by relevance, 90-day creation window
+
+Rebased onto the Confident-limit work (`CONFIDENT_SUGGESTION_LIMIT`, 10), which this keeps in place of an earlier
+nine-suggestion cap.
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/tag-fit-rating.js`: new `recommendationsForTaggedState(recommendations, isTagged)`, the one place the tagged-note rule lives. A tagged note keeps only Confident (`CONFIDENT_MINIMUM_RATING`) tags the user already has, never a new tag. Every note's recommendations are sorted highest rating first.
+- `lib/dashboard/suggested-actions/tag-note-candidates.js`: new `NOTE_CREATED_WINDOW_DAYS` (90), `isRecentlyCreated` and `carriesFilingTag`. `_isOfferable` rejects notes created more than 90 days ago for every candidate kind. A handle with no readable `created` still counts as recent.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`:
+  - `readStoredTagSuggestions` takes `now`, leaves out notes created more than 90 days ago, and uses `recommendationsForTaggedState` in place of the service's private `_recommendationsAllowedForNoteTags`, which is removed.
+  - The Confident count toward the limit is taken from the tags the note would be shown.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: header comment.
+- `test/suggested-actions.test.js`: the tagged-note rule, `carriesFilingTag`, and the creation window for candidates and stored suggestions.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-25 — Proposed Agenda: December 2026 default models; footer acts only on visible suggestions
 
 **Model:** Claude Opus 5.5

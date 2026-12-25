@@ -2,10 +2,11 @@
 // recently created, untagged, out-of-domain, or frequently opened notes, rated against the tags the user already
 // files recent notes under. A band under the header counts the notes and dismisses or applies every row shown, with a
 // menu beside each for every suggestion on every page once there are three or more. Each row shows a note with the tags
-// it already has, the tags that fit it as toggles with the best one selected (unless applying it would create a new
-// tag), and an Apply button; an applied row shows an Undo and a five-second countdown bar, paused while hovered or
-// focused, then collapses out of the list. Rows are ordered by confidence, then score, and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
-// each note's name its opening is rendered as markdown, clipped to one line. Each tag carries a word for how confident
+// it already has, the tags that fit it as toggles, most relevant first, with the best one selected (unless applying it
+// would create a new tag), and an Apply button; a note already filed under a tag is offered only Confident tags the user
+// already has; an applied row stays in place with an Undo until the next load. Rows are ordered by score
+// and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
+// each note's name its opening is rendered as markdown, clipped to two lines. Each tag carries a word for how confident
 // the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
 // with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
 // name. A row that stays on screen for ten seconds while the dashboard is visible is counted as seen once per load,

@@ -14,9 +14,9 @@ import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
   RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
 import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
 import { lineageFromTag, tagCatalogFromNoteHandles } from "dashboard/suggested-actions/tag-catalog";
-import { hierarchyAdjustedRatings, recommendedTagsFromRatings, tagFitRatingFromResponse,
+import { hierarchyAdjustedRatings, recommendationsForTaggedState, recommendedTagsFromRatings, tagFitRatingFromResponse,
   tagFitRequests } from "dashboard/suggested-actions/tag-fit-rating";
-import { CANDIDATE_REASON, findTagNoteCandidates, isEffectivelyUntagged } from "dashboard/suggested-actions/tag-note-candidates";
+import { CANDIDATE_REASON, carriesFilingTag, findTagNoteCandidates, isEffectivelyUntagged, isRecentlyCreated } from "dashboard/suggested-actions/tag-note-candidates";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
 const DAY_MILLISECONDS = 86400000;
@@ -131,6 +131,21 @@ describe("tag-fit rating", () => {
     expect(request.questions.tag_0.instructions).not.toContain("recently updated");
   });
 
+  it("offers a tagged note only Confident tags it already has, and orders every note's tags by relevance", () => {
+    const recommendations = [{ rating: 72, tag: "home" }, { isNewTag: true, rating: 96, tag: "recipes" }, { rating: 91, tag: "cooking" },
+      { rating: 94, tag: "food" }];
+    const taggedTags = recommendationsForTaggedState(recommendations, true).map(({ tag }) => tag);
+    expect(taggedTags).toEqual(["food", "cooking"]);
+    const untaggedTags = recommendationsForTaggedState(recommendations, false).map(({ tag }) => tag);
+    expect(untaggedTags).toEqual(["recipes", "food", "cooking", "home"]);
+  });
+
+  it("counts a note filed only under daily-jots as not yet filed", () => {
+    expect(carriesFilingTag([])).toBe(false);
+    expect(carriesFilingTag(["daily-jots"])).toBe(false);
+    expect(carriesFilingTag(["daily-jots", "work"])).toBe(true);
+  });
+
   it("offers nothing when the best tag rates below 50", () => {
     expect(recommendedTagsFromRatings([{ rating: 40, tag: "work" }])).toEqual([]);
   });
@@ -203,6 +218,30 @@ describe("candidate notes", () => {
   });
 });
 
+describe("note creation window", () => {
+  it("counts a note created within 90 days, or at an unknown time, as recent", () => {
+    expect(isRecentlyCreated({ created: daysAgo(89) }, NOW)).toBe(true);
+    expect(isRecentlyCreated({ created: daysAgo(91) }, NOW)).toBe(false);
+    expect(isRecentlyCreated({}, NOW)).toBe(true);
+  });
+
+  it("offers no note created more than 90 days ago, whatever made it a candidate", async () => {
+    const taskHandles = [{ changed: daysAgo(3), created: daysAgo(200), name: "Old outside", tags: ["errands"], uuid: "old-outside" },
+      { changed: daysAgo(3), created: daysAgo(30), name: "New outside", tags: ["errands"], uuid: "new-outside" }];
+    const filterNotes = jest.fn(async (options, sortOrder) => {
+      if (options.group === "taskLists") return taskHandles;
+      if (sortOrder === "opened") return [{ created: daysAgo(400), name: "Old favorite", tags: [], uuid: "old-favorite" },
+        { created: daysAgo(10), name: "New favorite", tags: [], uuid: "new-favorite" }];
+      return [];
+    });
+    const app = memoryApp([], { filterNotes, getNoteOpenCounts: jest.fn(async () => ({ quarter: 80 })),
+      getTaskDomains: jest.fn(async () => [{ notes: [], uuid: "domain" }]) });
+    const candidates = await findTagNoteCandidates(app, { now: NOW });
+    const candidateUuids = candidates.map(candidate => candidate.noteHandle.uuid).sort();
+    expect(candidateUuids).toEqual(["new-favorite", "new-outside"]);
+  });
+});
+
 describe("score and visibility", () => {
   const freshSuggestion = { noteUpdatedAt: NOW.toISOString(), recommendations: [{ rating: 90, tag: "work" }], seenCount: 0 };
 
@@ -236,6 +275,31 @@ describe("score and visibility", () => {
     const freshConfident = { ...freshSuggestion, noteUuid: "fresh-confident" };
     const ordered = suggestionsByScore([freshMaybe, freshProspective, staleConfident, freshConfident], { now: NOW });
     expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["fresh-confident", "stale-confident", "fresh-prospective", "fresh-maybe"]);
+  });
+
+  it("leaves out a stored suggestion for a note created more than 90 days ago", async () => {
+    const ratedAt = NOW.toISOString();
+    const pending = { ratedAt, reasons: [CANDIDATE_REASON.untagged], recommendations: [{ rating: 95, tag: "work" }], status: "pending" };
+    const storedState = { tagCatalog: null, tagSuggestions: { old: pending, recent: pending }, version: 1 };
+    const app = memoryApp([{ content: noteContentFromSuggestedActionsState(storedState), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" },
+      { created: daysAgo(120), name: "Old", uuid: "old" }, { created: daysAgo(20), name: "Recent", uuid: "recent" }]);
+    const suggestions = await readStoredTagSuggestions(app, { now: NOW });
+    expect(suggestions.map(suggestion => suggestion.noteUuid)).toEqual(["recent"]);
+  });
+
+  it("reads a tagged note's stored suggestion without its new or Prospective tags", async () => {
+    const ratedAt = new Date().toISOString();
+    const pending = recommendations => ({ ratedAt, reasons: [CANDIDATE_REASON.frequentlyOpened], recommendations, status: "pending" });
+    const storedState = { tagCatalog: null, version: 1, tagSuggestions: {
+      tagged: pending([{ isNewTag: true, rating: 97, tag: "recipes" }, { rating: 92, tag: "cooking" }, { rating: 95, tag: "food" }]),
+      taggedWeak: pending([{ rating: 85, tag: "cooking" }]),
+      untagged: pending([{ rating: 80, tag: "cooking" }, { rating: 85, tag: "food" }]) } };
+    const app = memoryApp([{ content: noteContentFromSuggestedActionsState(storedState), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" },
+      { name: "Soup", tags: ["home"], uuid: "tagged" }, { name: "Stew", tags: ["home"], uuid: "taggedWeak" },
+      { name: "Bread", tags: [], uuid: "untagged" }]);
+    const suggestions = await readStoredTagSuggestions(app);
+    const tagsByNoteUuid = Object.fromEntries(suggestions.map(suggestion => [suggestion.noteUuid, suggestion.recommendations.map(({ tag }) => tag)]));
+    expect(tagsByNoteUuid).toEqual({ tagged: ["food", "cooking"], untagged: ["food", "cooking"] });
   });
 
   it("counts a showing of each seen note's suggestion in one write", async () => {
