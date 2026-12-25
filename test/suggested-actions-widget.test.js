@@ -1,6 +1,7 @@
 // Tests for the Suggested Actions widget: a stored suggestion is shown with its best tag selected, applied, and undone;
-// rows are paged three to a page per cell of height, with Apply-all for the page shown; a row on screen for
-// ten seconds is counted as seen once; and the dev seed gives the widget at least seven suggestions.
+// rows are paged three to a page in one cell and five in two, with Dismiss-all and Apply-all for the page shown and a
+// menu for every page; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
+// least seven suggestions.
 import { jest } from "@jest/globals";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -10,8 +11,8 @@ import { SAMPLE_NOTE_HANDLES } from "util/dev-sample-notes";
 import { WidgetSizeContext } from "dashboard/widget-wrapper";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 
-const { default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, suggestionMetaText, tagBadgeDetails,
-  tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
+const { confidenceLabel, default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, suggestionMetaText,
+  suggestionsPerPage, tagBadgeDetails, tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
 const { pagerEntries } = await import("dashboard/widget-pager");
 
 // ----------------------------------------------------------------------------------------------
@@ -146,14 +147,60 @@ describe("SuggestedActionsWidget", () => {
     expect(container.textContent).toContain("Found 4 notes you might want to tag for improved browsing");
   });
 
-  it("shows three rows per cell of height, so six on a page when the widget is two cells tall", async () => {
+  it("dismisses every open row on the page shown in one write", async () => {
+    const app = appWithStoredSuggestions(5);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const dismissAllButton = container.querySelector(".suggested-actions-dismiss-all");
+    expect(dismissAllButton.textContent).toBe("Dismiss all 3 shown");
+    const writesBefore = app.replaceNoteContent.mock.calls.length;
+    await act(async () => { dismissAllButton.click(); });
+    await settle();
+    expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore + 1);
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(2);
+    expect(container.textContent).toContain("Found 2 notes");
+    const storedSuggestions = await readStoredTagSuggestions(app);
+    expect(storedSuggestions.map(suggestion => suggestion.noteUuid).sort()).toEqual(["note-4", "note-5"]);
+  });
+
+  it("applies every suggestion on every page from the Apply menu", async () => {
+    const app = appWithStoredSuggestions(7);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const applyAction = container.querySelector(".suggested-actions-bulk-action--apply");
+    const toggle = applyAction.querySelector(".suggested-actions-bulk-menu-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { toggle.click(); });
+    const menuItem = applyAction.querySelector('[role="menuitem"]');
+    expect(menuItem.textContent).toBe("Apply all 7 suggestions");
+    const writesBefore = app.replaceNoteContent.mock.calls.length;
+    await act(async () => { menuItem.click(); });
+    await settle();
+    expect(app.addNoteTag).toHaveBeenCalledTimes(7);
+    expect(app.replaceNoteContent.mock.calls.length).toBe(writesBefore + 1);
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(container.querySelectorAll(".suggested-actions-item--applied")).toHaveLength(3);
+    expect(container.textContent).toContain("No notes waiting for a tag");
+  });
+
+  it("offers no all-pages menu when every open row is on the page shown", async () => {
+    const app = appWithStoredSuggestions(3);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    expect(container.querySelector(".suggested-actions-apply-all").textContent).toBe("Apply all 3 shown");
+    expect(container.querySelector(".suggested-actions-bulk-menu-toggle")).toBeNull();
+    await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
+    await settle();
+  });
+
+  it("shows five rows on a page when the widget is two cells tall", async () => {
     const app = appWithStoredSuggestions(8);
     const tallWidget = createElement(WidgetSizeContext.Provider, { value: { gridHeightSize: 2, gridWidthSize: 4 } },
       createElement(SuggestedActionsWidget, { app }));
     await act(async () => { root.render(tallWidget); });
     await settle();
-    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(6);
-    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–6 of 8");
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(5);
+    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–5 of 8");
     // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
     await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
     await settle();
@@ -187,8 +234,9 @@ describe("SuggestedActionsWidget", () => {
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
     expect(container.textContent).toContain("Found 1 note with a possible tag");
-    // The catalog holds work/acme on two notes, so its badge shows that count rather than the relevance.
-    expect(container.querySelector(".suggested-actions-tag-rating").textContent).toBe("2 · best guess");
+    expect(container.querySelector(".suggested-actions-tag-confidence").textContent).toBe("Prospective");
+    // The catalog holds work/acme on only two notes, too few for the usage line.
+    expect(container.querySelector(".suggested-actions-tag-usage")).toBeNull();
     expect(container.querySelector(".suggested-actions-apply-button--tentative")).not.toBeNull();
   });
 
@@ -242,16 +290,26 @@ describe("tag chips", () => {
     expect(tagChipTitle({ rating: 70, tag: "music" })).toBe("music · Relevance: 70 of 100");
   });
 
-  it("shows how many notes carry a tag, explaining the count and the relevance, or the relevance for a tag without notes", () => {
+  it("badges a tag with the rater's confidence, explaining the score, and notes the usage of a well-used tag", () => {
     const counted = tagBadgeDetails({ noteCount: 14, rating: 93, tag: "work/content" });
-    expect(counted.badgeText).toBe("14");
-    expect(counted.tooltipHtml).toContain("<strong>14</strong> notes you updated in the past 90 days are tagged <code>work/content</code>");
-    expect(counted.tooltipHtml).toContain("Relevance: 93 of 100</strong> · Excellent match");
+    expect(counted.badgeText).toBe("Confident");
+    expect(counted.tooltipHtml).toContain("<strong>Confident</strong> · the tag rater scored <code>work/content</code> 93 of 100");
+    expect(counted.tooltipHtml).toContain("Excellent match");
+    expect(counted.tooltipHtml).toContain("Confident is 90+, Prospective 70–89, Maybe? under 70.");
+    expect(counted.tooltipHtml).toContain("It's on 14 notes you updated in the past 90 days.");
+    expect(counted.usageText).toBe("Used by 14 notes");
     const newTag = tagBadgeDetails({ isNewTag: true, noteCount: 0, rating: 81, tag: "recipes<b>" });
-    expect(newTag.badgeText).toBe("81");
+    expect(newTag.badgeText).toBe("Prospective");
     expect(newTag.tooltipHtml).toContain("<code>recipes&lt;b&gt;</code>");
-    expect(newTag.tooltipHtml).toContain("Strong match");
-    expect(tagBadgeDetails({ rating: 64, tag: "health" }).badgeText).toBe("64");
+    expect(newTag.tooltipHtml).toContain("applying it creates it");
+    expect(newTag.usageText).toBe("");
+    expect(tagBadgeDetails({ noteCount: 2, rating: 64, tag: "health" })).toMatchObject({ badgeText: "Maybe?", usageText: "" });
+  });
+
+  it("names the confidence by rating, and pages three rows in one cell and five in two", () => {
+    expect([100, 90, 89, 70, 69, 40].map(confidenceLabel)).toEqual(["Confident", "Confident", "Prospective", "Prospective", "Maybe?",
+      "Maybe?"]);
+    expect([undefined, 1, 2, "2", 3].map(suggestionsPerPage)).toEqual([3, 3, 5, 5, 7]);
   });
 
   it("labels relevance in words, and colors it from pale yellow to deep green", () => {

@@ -1,6 +1,7 @@
 // The pager widgets share under a paged list: a Previous chevron, the page numbers with the current one filled and the
 // far ones elided, and a Next chevron. It is sized between a compact "1 / 2" indicator and full-size page buttons,
-// large enough to hit easily without taking a list row's worth of height. Renders nothing for a single page.
+// large enough to hit easily without taking a list row's worth of height. A widget that pages from its header bar asks
+// for the header tone, which is smaller and drawn in the header's text color. Renders nothing for a single page.
 import "dashboard/styles/widget-pager.scss";
 
 // Page numbers the pager shows at most before it elides the ones far from the current page.
@@ -34,11 +35,12 @@ export function pagerEntries(pageIndex, pageCount) {
 //   - {function} onPageChange - (pageIndex) => void, given the zero-based page chosen
 //   - {number} pageCount - Pages there are
 //   - {number} pageIndex - The current page, from 0
+//   - {string} [tone="body"] - "body" under a list, or "header" inside a widget's header bar
 // @returns {JSX.Element|null} The pager, or null when there is only one page.
-export default function WidgetPager({ label = "Pages", onPageChange, pageCount, pageIndex }) {
+export default function WidgetPager({ label = "Pages", onPageChange, pageCount, pageIndex, tone = "body" }) {
   if (pageCount <= 1) return null;
   return (
-    <nav aria-label={label} className="widget-pager">
+    <nav aria-label={label} className={`widget-pager${ tone === "header" ? " widget-pager--header" : "" }`}>
       <button aria-label="Previous page" className="widget-pager-step" disabled={pageIndex === 0}
         onClick={() => onPageChange(pageIndex - 1)} title="Previous page" type="button">
         <PagerChevron direction="previous" />

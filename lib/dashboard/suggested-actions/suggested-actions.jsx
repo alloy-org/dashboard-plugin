@@ -1,18 +1,20 @@
 // Suggested Actions: contextual recommendations the user can act on in one click. Its first kind suggests tags for
 // recently created, untagged, out-of-domain, or frequently opened notes, rated against the tags the user already
-// files recent notes under. A band under the header counts the notes and applies every row shown. Each row shows a
-// note with the tags it already has, the tags that fit it as toggles with the best one selected (unless applying it
-// would create a new tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are
-// ordered by score and paged, three to a page per cell of height the user gave the widget (six when it is two cells
-// tall), with the shared pager in the footer. Under each note's name its opening is rendered as markdown, clipped to
-// two lines. Each tag shows how many notes carry it, on a badge whose color runs from yellow to deep green with its
-// relevance; hovering the badge explains both at once. A row that stays on screen for ten seconds
-// while the dashboard is visible is counted as seen once per load, which lowers its score on later loads.
+// files recent notes under. A band under the header counts the notes and dismisses or applies every row shown, with a
+// menu beside each for every suggestion on every page once there are three or more. Each row shows a note with the tags
+// it already has, the tags that fit it as toggles with the best one selected (unless applying it would create a new
+// tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are ordered by score
+// and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
+// each note's name its opening is rendered as markdown, clipped to two lines. Each tag carries a word for how confident
+// the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
+// with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
+// name. A row that stays on screen for ten seconds while the dashboard is visible is counted as seen once per load,
+// which lowers its score on later loads.
 import { useWidgetLoadedEvent } from "dashboard/dashboard-load-tracking";
 import DashboardTippy from "dashboard/dashboard-tooltip-tippy";
 import "dashboard/styles/suggested-actions.scss";
 import { SEEN_DWELL_MILLISECONDS, suggestionsByScore } from "dashboard/suggested-actions/suggested-actions-score";
-import { applySuggestedTags, dismissTagSuggestion, loadTagSuggestionsOnce, recordSuggestionsSeen,
+import { applySuggestedTagsToNotes, dismissTagSuggestions, loadTagSuggestionsOnce, recordSuggestionsSeen,
   undoAppliedTags } from "dashboard/suggested-actions/suggested-actions-service";
 import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
@@ -22,9 +24,11 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { amplenoteMarkdownRenderBlock } from "util/amplenote-markdown-render";
 import { logIfEnabled } from "util/log";
 
-// Rows on a page per cell of height the widget has. The rows are compact enough for a page to fit its cell; should one
-// run taller, the list scrolls rather than dropping a row from the page.
-export const SUGGESTIONS_PER_CELL_HEIGHT = 3;
+// Rows on a page of a one-cell widget, and the rows each further cell of height adds: a two-cell widget shows five,
+// leaving the summary and footer bands their room. Should a page run taller than its cells, the list scrolls rather
+// than dropping a row.
+const SUGGESTIONS_ON_ONE_CELL_PAGE = 3;
+const SUGGESTIONS_ADDED_PER_CELL = 2;
 const DAY_MILLISECONDS = 86400000;
 const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
@@ -32,6 +36,14 @@ const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "
 // The words for how well a tag fits, by the lowest relevance each applies from, following the rating rubric's steps.
 const RELEVANCE_LABELS = [[95, "Exact match"], [90, "Excellent match"], [80, "Strong match"], [70, "Good match"], [60, "Fair match"],
   [0, "Weak match"]];
+// The word for how confident the rater is that a tag fits, by the lowest relevance each applies from. Confident starts
+// where a tag is good enough to offer beside a better one.
+const PROSPECTIVE_MINIMUM_RATING = 70;
+const CONFIDENCE_LABELS = [[ADDITIONAL_TAG_MINIMUM_RATING, "Confident"], [PROSPECTIVE_MINIMUM_RATING, "Prospective"], [0, "Maybe?"]];
+// Notes a tag must be on before its chip says, under its name, how many use it.
+const USAGE_LINE_MINIMUM_NOTES = 3;
+// Open suggestions there must be before the bulk actions offer a menu that reaches every page.
+const ALL_PAGES_MENU_MINIMUM_SUGGESTIONS = 3;
 // The relevance at which a badge is at its palest yellow, and the one at which it reaches its deepest green.
 const RELEVANCE_COLOR_LOWEST = 50;
 const RELEVANCE_COLOR_HIGHEST = 100;
@@ -46,47 +58,64 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
   const { error, progress, result } = useTagSuggestions(app, { initialSuggestions, reloadCount });
   useWidgetLoadedEvent("suggested-actions", result !== null && !error, !!error);
   const orderedSuggestions = useMemo(() => suggestionsByScore(result?.suggestions || []), [result]);
-  const { noteStates, runNoteAction } = useNoteStates(reloadCount);
+  const { noteStates, runNoteAction, runNotesAction } = useNoteStates(reloadCount);
   const { selectedTagsFor, toggleTag } = useSelectedTags(reloadCount);
   const statusFor = suggestion => noteStates[suggestion.noteUuid]?.status || null;
   const visibleSuggestions = orderedSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.dismissed);
   const openSuggestions = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied);
   const cellSizing = useContext(WidgetSizeContext);
-  const pageSize = SUGGESTIONS_PER_CELL_HEIGHT * Math.max(1, Number(cellSizing?.gridHeightSize) || 1);
+  const pageSize = suggestionsPerPage(cellSizing?.gridHeightSize);
   const [pageIndex, setPageIndex] = useState(0);
   const pageCount = Math.max(1, Math.ceil(visibleSuggestions.length / pageSize));
   const shownPageIndex = Math.min(pageIndex, pageCount - 1);
   const shownSuggestions = visibleSuggestions.slice(shownPageIndex * pageSize, (shownPageIndex + 1) * pageSize);
   const shownOpenSuggestions = shownSuggestions.filter(suggestion => !statusFor(suggestion));
+  const idleSuggestions = openSuggestions.filter(suggestion => !statusFor(suggestion));
   useSeenSuggestionCounting(app, shownOpenSuggestions.map(suggestion => suggestion.noteUuid));
 
-  const applySuggestion = useCallback(suggestion => {
-    const tags = _orderedSelectedTags(suggestion, selectedTagsFor(suggestion));
-    if (!tags.length) return Promise.resolve();
-    return runNoteAction(suggestion.noteUuid, NOTE_STATUS.applying, async () => {
-      const { appliedTags } = await applySuggestedTags(app, { noteUuid: suggestion.noteUuid, tags });
-      return { appliedTags, status: NOTE_STATUS.applied };
+  const applySuggestions = useCallback(suggestions => {
+    const tagEntries = suggestions.map(suggestion => [suggestion.noteUuid, _orderedSelectedTags(suggestion, selectedTagsFor(suggestion))]);
+    const tagsByNoteUuid = new Map(tagEntries.filter(([, tags]) => tags.length));
+    if (!tagsByNoteUuid.size) return Promise.resolve();
+    return runNotesAction([...tagsByNoteUuid.keys()], NOTE_STATUS.applying, async () => {
+      const outcomes = await applySuggestedTagsToNotes(app, tagsByNoteUuid);
+      const stateEntries = Object.entries(outcomes).map(([noteUuid, outcome]) => [noteUuid,
+        outcome.error ? outcome : { appliedTags: outcome.appliedTags, status: NOTE_STATUS.applied }]);
+      return Object.fromEntries(stateEntries);
     });
-  }, [app, runNoteAction, selectedTagsFor]);
-  const dismissSuggestion = useCallback(suggestion => runNoteAction(suggestion.noteUuid, NOTE_STATUS.dismissing, async () => {
-    await dismissTagSuggestion(app, suggestion.noteUuid);
-    return { status: NOTE_STATUS.dismissed };
-  }), [app, runNoteAction]);
+  }, [app, runNotesAction, selectedTagsFor]);
+  const dismissSuggestions = useCallback(suggestions => {
+    const noteUuids = suggestions.map(suggestion => suggestion.noteUuid);
+    if (!noteUuids.length) return Promise.resolve();
+    return runNotesAction(noteUuids, NOTE_STATUS.dismissing, async () => {
+      await dismissTagSuggestions(app, noteUuids);
+      const stateEntries = noteUuids.map(noteUuid => [noteUuid, { status: NOTE_STATUS.dismissed }]);
+      return Object.fromEntries(stateEntries);
+    });
+  }, [app, runNotesAction]);
+  const applySuggestion = useCallback(suggestion => applySuggestions([suggestion]), [applySuggestions]);
+  const dismissSuggestion = useCallback(suggestion => dismissSuggestions([suggestion]), [dismissSuggestions]);
   const undoSuggestion = useCallback((suggestion, appliedTags) => runNoteAction(suggestion.noteUuid, NOTE_STATUS.undoing, async () => {
     await undoAppliedTags(app, { noteUuid: suggestion.noteUuid, tags: appliedTags });
     return null;
   }), [app, runNoteAction]);
-  const applyAllShown = async () => {
-    for (const suggestion of shownOpenSuggestions) await applySuggestion(suggestion);
-  };
+  const hasSelectedTags = suggestion => _orderedSelectedTags(suggestion, selectedTagsFor(suggestion)).length > 0;
+  const applicableShownSuggestions = shownOpenSuggestions.filter(hasSelectedTags);
+  const applicableSuggestions = idleSuggestions.filter(hasSelectedTags);
+  const applyAction = { allCount: applicableSuggestions.length, onAll: () => applySuggestions(applicableSuggestions),
+    onShown: () => applySuggestions(applicableShownSuggestions), shownCount: applicableShownSuggestions.length };
+  const dismissAction = { allCount: idleSuggestions.length, onAll: () => dismissSuggestions(idleSuggestions),
+    onShown: () => dismissSuggestions(shownOpenSuggestions), shownCount: shownOpenSuggestions.length };
+  const isAnyRowBusy = visibleSuggestions.some(suggestion => BUSY_STATUSES.has(statusFor(suggestion)));
 
   const refresh = () => setReloadCount(count => count + 1);
   return (
     <WidgetWrapper subtitle="" widgetId="suggested-actions">
       {result ? (
-        <SuggestedActionsSummary applyAllCount={shownOpenSuggestions.length >= 2 ? shownOpenSuggestions.length : 0}
-          isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} onApplyAll={applyAllShown}
-          onRefresh={refresh} openCount={openSuggestions.length} ratingError={result.ratingError} unratedCount={result.unratedCount} />
+        <SuggestedActionsSummary applyAction={applyAction} dismissAction={dismissAction}
+          isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} isBusy={isAnyRowBusy}
+          offersAllPages={idleSuggestions.length >= ALL_PAGES_MENU_MINIMUM_SUGGESTIONS} onRefresh={refresh}
+          openCount={openSuggestions.length} ratingError={result.ratingError} unratedCount={result.unratedCount} />
       ) : null}
       {error || result === null || !visibleSuggestions.length ? (
         <SuggestedActionsMessage error={error} progress={progress} result={result} />
@@ -105,6 +134,24 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null 
       ) : null}
     </WidgetWrapper>
   );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc How many rows a page shows for the widget's height: three in one cell, and two more for each cell added.
+// @param {number|string|undefined} gridHeightSize - The cells of height the user gave the widget.
+// @returns {number} Rows on a page, such as 5 for two cells.
+export function suggestionsPerPage(gridHeightSize) {
+  const cellCount = Math.max(1, Number(gridHeightSize) || 1);
+  return SUGGESTIONS_ON_ONE_CELL_PAGE + (cellCount - 1) * SUGGESTIONS_ADDED_PER_CELL;
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The word for how confident the rater is that a tag fits a note, from its relevance.
+// @param {number} rating - The tag's 0–100 relevance.
+// @returns {string} "Confident", "Prospective", or "Maybe?".
+export function confidenceLabel(rating) {
+  const [, label] = CONFIDENCE_LABELS.find(([lowestRating]) => rating >= lowestRating);
+  return label;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -181,22 +228,26 @@ export function relevanceBadgeColors(rating) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc What a tag's badge shows and explains. With a count of the notes that carry the tag, the badge shows the count,
-//   and its explanation leads with what the count is, then the relevance; a tag no note carries yet shows its relevance.
+// @desc What a tag's chip shows and explains: the confidence word on its badge; the badge's explanation, which leads
+//   with the 0–100 score behind the word and the scale the words follow, then how many notes carry the tag (or that
+//   applying it creates the tag); and the line under the tag's name once three or more notes carry it.
 // @param {object} recommendation - { isNewTag, noteCount, rating, tag }; noteCount is absent when the catalog does
 //   not hold the tag.
-// @returns {object} { badgeText, tooltipHtml }: badgeText is the number shown, tooltipHtml the hover explanation.
+// @returns {object} { badgeText, tooltipHtml, usageText }: usageText is "" when the chip shows no usage line.
 export function tagBadgeDetails({ isNewTag, noteCount, rating, tag }) {
-  const relevanceHtml = `<strong>Relevance: ${ rating } of 100</strong> · ${ relevanceLabel(rating) }`;
+  const badgeText = confidenceLabel(rating);
   const escapedTag = _escapedHtml(tag);
-  if (!isNewTag && noteCount > 0) {
-    const countHtml = `<strong>${ noteCount }</strong> note${ noteCount === 1 ? "" : "s" } you updated in the past 90 days `
-      + `${ noteCount === 1 ? "is" : "are" } tagged <code>${ escapedTag }</code>.`;
-    return { badgeText: String(noteCount), tooltipHtml: `<div>${ countHtml }</div><div>${ relevanceHtml }</div>` };
-  }
-  const explanationHtml = isNewTag ? `You don't have <code>${ escapedTag }</code> yet, so the number is how well it fits this note.`
-    : `The number is how well <code>${ escapedTag }</code> fits this note.`;
-  return { badgeText: String(rating), tooltipHtml: `<div>${ explanationHtml }</div><div>${ relevanceHtml }</div>` };
+  const scoreHtml = `<strong>${ badgeText }</strong> · the tag rater scored <code>${ escapedTag }</code> ${ rating } of 100 for this `
+    + `note (${ relevanceLabel(rating) }).`;
+  const scaleHtml = `Confident is ${ ADDITIONAL_TAG_MINIMUM_RATING }+, Prospective ${ PROSPECTIVE_MINIMUM_RATING }–${
+    ADDITIONAL_TAG_MINIMUM_RATING - 1 }, Maybe? under ${ PROSPECTIVE_MINIMUM_RATING }.`;
+  const isCounted = !isNewTag && noteCount > 0;
+  const countHtml = isNewTag ? "You don't have this tag yet: applying it creates it."
+    : isCounted ? `It's on ${ noteCount } note${ noteCount === 1 ? "" : "s" } you updated in the past 90 days.` : "";
+  const tooltipParts = [scoreHtml, scaleHtml, countHtml].filter(Boolean);
+  const tooltipHtml = tooltipParts.map(part => `<div>${ part }</div>`).join("");
+  const usageText = isCounted && noteCount >= USAGE_LINE_MINIMUM_NOTES ? `Used by ${ noteCount } notes` : "";
+  return { badgeText, tooltipHtml, usageText };
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -234,11 +285,13 @@ function SuggestedActionsMessage({ error, progress, result }) {
 // ----------------------------------------------------------------------------------------------
 // @desc The band under the header: how many notes were found to tag, or have only a possible tag when every open
 //   suggestion is a best guess, a failed rating's message, a Refresh button whose hover says how many notes are still
-//   to rate, and Apply all for the rows on this page when two or more are open.
-// @param {object} props - { applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount, ratingError,
-//   unratedCount }: applyAllCount is 0 to hide Apply all.
+//   to rate, then Dismiss all and Apply all for the open rows on this page, each with a menu reaching every page once
+//   there are enough open suggestions.
+// @param {object} props - { applyAction, dismissAction, isBestGuessOnly, isBusy, offersAllPages, onRefresh, openCount,
+//   ratingError, unratedCount }: each action is { allCount, onAll, onShown, shownCount }, as SummaryBulkAction takes it.
 // @returns {JSX.Element} The band.
-function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, onRefresh, openCount, ratingError, unratedCount }) {
+function SuggestedActionsSummary({ applyAction, dismissAction, isBestGuessOnly, isBusy, offersAllPages, onRefresh, openCount, ratingError,
+  unratedCount }) {
   const notesText = `${ openCount } note${ openCount === 1 ? "" : "s" }`;
   const countText = !openCount ? "No notes waiting for a tag" : isBestGuessOnly ? `Found ${ notesText } with a possible tag`
     : `Found ${ notesText } you might want to tag for improved browsing`;
@@ -249,41 +302,111 @@ function SuggestedActionsSummary({ applyAllCount, isBestGuessOnly, onApplyAll, o
       <span className="suggested-actions-summary-count">{countText}</span>
       {ratingError ? <span className="suggested-actions-rating-error" title={ratingError}>Rating stopped: {ratingError}</span> : null}
       <button aria-label="Refresh suggestions" className="suggested-actions-refresh-button" onClick={onRefresh}
-        title={refreshTitle} type="button">↻</button>
-      {applyAllCount ? (
-        <button className="suggested-actions-apply-all" onClick={onApplyAll} type="button">{`Apply all ${ applyAllCount } shown`}</button>
-      ) : null}
+        title={refreshTitle} type="button"><RefreshIcon /></button>
+      <SummaryBulkAction action={dismissAction} isBusy={isBusy} offersAllPages={offersAllPages} verb="Dismiss" />
+      <SummaryBulkAction action={applyAction} isBusy={isBusy} offersAllPages={offersAllPages} verb="Apply" />
     </div>
   );
 }
 
 // ----------------------------------------------------------------------------------------------
+// @desc One bulk action in the summary band: a link acting on the open rows of this page ("Apply all 3 shown") when
+//   two or more are open, and a ▾ beside it opening a menu that acts on every open suggestion on every page, when
+//   offered and when that reaches more rows than this page has. The menu closes on a choice, Escape, or a press outside.
+// @param {object} props - { action, isBusy, offersAllPages, verb }: action is { allCount, onAll, onShown, shownCount },
+//   the rows each reaches and the handler for each; verb is "Apply" or "Dismiss".
+// @returns {JSX.Element|null} The action, or null when there is nothing for it to act on in bulk.
+function SummaryBulkAction({ action, isBusy, offersAllPages, verb }) {
+  const { allCount, onAll, onShown, shownCount } = action;
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const anchorRef = useRef(null);
+  useEffect(() => {
+    if (!isMenuOpen) return undefined;
+    const closeOnOutsidePress = event => {
+      if (!anchorRef.current?.contains(event.target)) setIsMenuOpen(false);
+    };
+    const closeOnEscape = event => {
+      if (event.key === "Escape") setIsMenuOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsidePress);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isMenuOpen]);
+  const showsShown = shownCount >= 2;
+  const showsMenu = offersAllPages && allCount > shownCount;
+  if (!showsShown && !showsMenu) return null;
+  const actionClassName = `suggested-actions-bulk-action suggested-actions-bulk-action--${ verb.toLowerCase() }`;
+  const chooseAll = () => {
+    setIsMenuOpen(false);
+    onAll();
+  };
+  return (
+    <span className={actionClassName} ref={anchorRef}>
+      {showsShown ? (
+        <button className={`suggested-actions-bulk-button suggested-actions-${ verb.toLowerCase() }-all`} disabled={isBusy}
+          onClick={onShown} type="button">{`${ verb } all ${ shownCount } shown`}</button>
+      ) : null}
+      {showsMenu ? (
+        <button aria-expanded={isMenuOpen} aria-haspopup="menu" aria-label={`More ways to ${ verb.toLowerCase() }`}
+          className="suggested-actions-bulk-menu-toggle" disabled={isBusy} onClick={() => setIsMenuOpen(isOpen => !isOpen)}
+          type="button">{showsShown ? "" : `${ verb } `}▾</button>
+      ) : null}
+      {showsMenu && isMenuOpen ? (
+        <span className="suggested-actions-bulk-menu" role="menu">
+          <button className="suggested-actions-bulk-menu-item" onClick={chooseAll} role="menuitem" type="button">
+            {`${ verb } all ${ allCount } suggestion${ allCount === 1 ? "" : "s" }`}</button>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The Refresh button's circular-arrow icon, drawn in the button's text color and centered in it.
+// @returns {JSX.Element} The icon.
+function RefreshIcon() {
+  return (
+    <svg aria-hidden="true" className="suggested-actions-refresh-icon" fill="none" height="18" stroke="currentColor"
+      strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" viewBox="0 0 24 24" width="18">
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <polyline points="20 4 20 11 13 11" />
+    </svg>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
 // @desc A recommended tag as a toggle: a check when selected, a + for a tag that does not exist yet, and a #
-//   otherwise; the tag's parents in regular weight and its own name in bold, which shows its relevance on a lingering
-//   hover; a "new tag" badge when applying it creates the tag; then a badge with how many notes carry the tag (or its
-//   relevance, for a tag no note carries), colored by relevance, marked as a best guess when no tag fit the note well,
-//   and explained by a tooltip the moment it is hovered.
-// @param {object} props - { isBestGuess, isDisabled, isSelected, onToggle, recommendation }: recommendation is
+//   otherwise. Beside the mark, the tag's parents in regular weight and its own name in bold, which shows its relevance
+//   on a lingering hover; a "new tag" badge when applying it creates the tag; and a badge with the rater's confidence,
+//   colored by relevance and explained by a tooltip the moment it is hovered. A tag on three or more notes says how
+//   many on a small line beneath.
+// @param {object} props - { isDisabled, isSelected, onToggle, recommendation }: recommendation is
 //   { isNewTag, modelRating, noteCount, rating, tag }.
 // @returns {JSX.Element} The chip.
-function TagChip({ isBestGuess, isDisabled, isSelected, onToggle, recommendation }) {
+function TagChip({ isDisabled, isSelected, onToggle, recommendation }) {
   const { isNewTag, rating, tag } = recommendation;
   const { leaf, parentPath } = _tagParts(tag);
   const unselectedMark = isNewTag ? "+" : "#";
   const chipClassName = `suggested-actions-tag-chip${ isSelected ? " suggested-actions-tag-chip--selected" : "" }${
     isNewTag ? " suggested-actions-tag-chip--new" : "" }`;
-  const { badgeText, tooltipHtml } = tagBadgeDetails(recommendation);
+  const { badgeText, tooltipHtml, usageText } = tagBadgeDetails(recommendation);
   return (
     <label className={chipClassName}>
       <input checked={isSelected} className="suggested-actions-tag-input" disabled={isDisabled} onChange={onToggle} type="checkbox" />
       <span aria-hidden="true" className="suggested-actions-tag-mark">{isSelected ? "✓" : unselectedMark}</span>
-      <span className="suggested-actions-tag-name" title={tagChipTitle(recommendation)}>{parentPath}<strong>{leaf}</strong></span>
-      {isNewTag ? <span className="suggested-actions-new-tag-badge">new tag</span> : null}
-      <DashboardTippy content={tooltipHtml} delay={0} placement="top">
-        <span className="suggested-actions-tag-rating" style={relevanceBadgeColors(rating)}>
-          {isBestGuess ? `${ badgeText } · best guess` : badgeText}
+      <span className="suggested-actions-tag-body">
+        <span className="suggested-actions-tag-heading">
+          <span className="suggested-actions-tag-name" title={tagChipTitle(recommendation)}>{parentPath}<strong>{leaf}</strong></span>
+          {isNewTag ? <span className="suggested-actions-new-tag-badge">new tag</span> : null}
+          <DashboardTippy content={tooltipHtml} delay={0} placement="top">
+            <span className="suggested-actions-tag-confidence" style={relevanceBadgeColors(rating)}>{badgeText}</span>
+          </DashboardTippy>
         </span>
-      </DashboardTippy>
+        {usageText ? <span className="suggested-actions-tag-usage">{usageText}</span> : null}
+      </span>
     </label>
   );
 }
@@ -346,7 +469,7 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
       </div>
       <div aria-label={`Tags for ${ noteName }`} className="suggested-actions-tag-list" role="group">
         {recommendations.map(recommendation => (
-          <TagChip isBestGuess={isBestGuess} isDisabled={isBusy} isSelected={selectedTags.has(recommendation.tag)}
+          <TagChip isDisabled={isBusy} isSelected={selectedTags.has(recommendation.tag)}
             key={recommendation.tag} onToggle={() => onToggleTag(suggestion, recommendation.tag)} recommendation={recommendation} />
         ))}
       </div>
@@ -397,33 +520,51 @@ function useSeenSuggestionCounting(app, shownNoteUuids) {
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc Each note's in-progress or finished action, and a runner that records it. Cleared when the widget reloads.
+// @desc Each note's in-progress or finished action, and runners that record it, for one note or several at once.
+//   Cleared when the widget reloads.
 // @param {number} reloadCount - Bumped by Refresh.
-// @returns {object} { noteStates, runNoteAction }: noteStates maps a note UUID to { appliedTags, error, status };
-//   runNoteAction(noteUuid, busyStatus, action) sets busyStatus, awaits action, and stores the state it resolves to,
-//   or clears the note's state when it resolves to null, or restores the earlier state with the error when it throws.
+// @returns {object} { noteStates, runNoteAction, runNotesAction }: noteStates maps a note UUID to
+//   { appliedTags, error, status }. runNotesAction(noteUuids, busyStatus, action) sets busyStatus on each note, awaits
+//   action, which resolves to each note's next state, and stores each one: null clears the note's state, and
+//   { error } restores the earlier state with the error, as does action throwing, for every note.
+//   runNoteAction(noteUuid, busyStatus, action) does the same for one note whose action resolves to its next state.
 function useNoteStates(reloadCount) {
   const [noteStates, setNoteStates] = useState({});
   const noteStatesRef = useRef(noteStates);
   noteStatesRef.current = noteStates;
   useEffect(() => setNoteStates({}), [reloadCount]);
-  const runNoteAction = useCallback(async (noteUuid, busyStatus, action) => {
-    const previousState = noteStatesRef.current[noteUuid] || null;
-    setNoteStates(states => ({ ...states, [noteUuid]: { ...previousState, error: null, status: busyStatus } }));
+  const runNotesAction = useCallback(async (noteUuids, busyStatus, action) => {
+    const previousStates = Object.fromEntries(noteUuids.map(noteUuid => [noteUuid, noteStatesRef.current[noteUuid] || null]));
+    setNoteStates(states => {
+      const busyStates = { ...states };
+      noteUuids.forEach(noteUuid => { busyStates[noteUuid] = { ...previousStates[noteUuid], error: null, status: busyStatus }; });
+      return busyStates;
+    });
+    let nextStates;
     try {
-      const nextState = await action();
-      setNoteStates(states => {
-        const otherStates = { ...states };
-        delete otherStates[noteUuid];
-        return nextState ? { ...otherStates, [noteUuid]: nextState } : otherStates;
-      });
+      nextStates = await action();
     } catch (caughtError) {
       logIfEnabled(`[SuggestedActions] ${ busyStatus } failed`, caughtError);
       const message = caughtError?.message || String(caughtError);
-      setNoteStates(states => ({ ...states, [noteUuid]: { ...previousState, error: message, status: previousState?.status || null } }));
+      nextStates = Object.fromEntries(noteUuids.map(noteUuid => [noteUuid, { error: message }]));
     }
+    setNoteStates(states => {
+      const settledStates = { ...states };
+      noteUuids.forEach(noteUuid => {
+        const nextState = nextStates[noteUuid] || null;
+        const previousState = previousStates[noteUuid];
+        delete settledStates[noteUuid];
+        if (nextState?.error) settledStates[noteUuid] = { ...previousState, error: nextState.error, status: previousState?.status || null };
+        else if (nextState) settledStates[noteUuid] = nextState;
+      });
+      return settledStates;
+    });
   }, []);
-  return { noteStates, runNoteAction };
+  const runNoteAction = useCallback((noteUuid, busyStatus, action) => runNotesAction([noteUuid], busyStatus, async () => {
+    const nextState = await action();
+    return { [noteUuid]: nextState };
+  }), [runNotesAction]);
+  return { noteStates, runNoteAction, runNotesAction };
 }
 
 // ----------------------------------------------------------------------------------------------

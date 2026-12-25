@@ -10,7 +10,6 @@ $agenda-indicator-height: 36px;
 $agenda-indicator-width: 4px;
 $agenda-indicator-radius: 2px;
 $agenda-list-max-height: 280px;
-$agenda-page-arrow-padding: 2px;
 $agenda-transition-duration: 0.12s;
 
 /* [Claude] Task: agenda task list layout with priority indicators and duration labels */
@@ -156,39 +155,4 @@ $agenda-transition-duration: 0.12s;
     text-align: center;
   }
 
-  /* [Claude] Task: pagination arrow controls in agenda widget header */
-  /* Prompt: "implement Agenda pagination, with arrows in header" */
-  /* Date: 2026-02-21 | Model: claude-opus-4-6 */
-  .agenda-pagination {
-    align-items: center;
-    display: flex;
-    gap: $sp-xs;
-  }
-
-  /* The pagination controls only render in the widget header bar. */
-  .agenda-page-arrow {
-    background: none;
-    border: none;
-    border-radius: $radius-sm;
-    color: $color-header-text;
-    cursor: pointer;
-    font-size: $smaller-font-size;
-    line-height: 1;
-    padding: $agenda-page-arrow-padding $sp-xs;
-
-    &:hover:not(:disabled) {
-      background: color-mix(in srgb, $color-header-text 15%, transparent);
-    }
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.3;
-    }
-  }
-
-  .agenda-page-indicator {
-    color: $color-header-text;
-    font-size: $smaller-font-size;
-    white-space: nowrap;
-  }
 }

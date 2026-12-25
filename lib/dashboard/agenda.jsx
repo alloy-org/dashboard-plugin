@@ -7,6 +7,7 @@
 import { DASHBOARD_NOTE_TAG } from "constants/settings"
 import { obligationsFromTasksAndEvents, TODAY_OBLIGATIONS_EVENT, TODAY_OBLIGATIONS_REQUEST_EVENT } from "dashboard/proposed-agenda/proposed-agenda-obligations"
 import { useState, useEffect, useRef } from "react"
+import WidgetPager from "widget-pager"
 import WidgetWrapper from "widget-wrapper"
 import { amplenoteMarkdownRender, attachFootnotePopups } from "util/amplenote-markdown-render"
 // [Claude] Task: use shared `formatDateKey` from date-utility (single YYYY-MM-DD implementation)
@@ -195,19 +196,7 @@ export default function AgendaWidget({ app, calendarEvents, currentDate, selecte
   };
 
   const paginationControls = totalPages > 1 ? (
-    <div className="agenda-pagination">
-      <button
-        className="agenda-page-arrow"
-        onClick={() => setPage(p => Math.max(0, p - 1))}
-        disabled={currentPage === 0}
-      >{'\u25C0'}</button>
-      <span className="agenda-page-indicator">{`${currentPage + 1} / ${totalPages}`}</span>
-      <button
-        className="agenda-page-arrow"
-        onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
-        disabled={currentPage >= totalPages - 1}
-      >{'\u25B6'}</button>
-    </div>
+    <WidgetPager label="Agenda pages" onPageChange={setPage} pageCount={totalPages} pageIndex={currentPage} tone="header" />
   ) : null;
 
   const renderTaskItem = (item) => {

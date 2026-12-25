@@ -1,9 +1,11 @@
 // The pager widgets share under a paged list: chevron steps and page numbers at a 28px target, the current page filled
-// with the banner color. The widget that places it decides where it sits; the pager only lays out its own buttons.
+// with the banner color. The header tone shrinks it to fit a widget's header bar and draws it in the header's text color.
+// The widget that places it decides where it sits; the pager only lays out its own buttons.
 
 @use 'theme-tokens' as *;
 
 $widget-pager-target-size: 28px;
+$widget-pager-header-target-size: 22px;
 
 .widget-pager {
   align-items: center;
@@ -55,5 +57,37 @@ $widget-pager-target-size: 28px;
 
   .widget-pager-chevron {
     flex-shrink: 0;
+  }
+
+  // Inside a header bar: smaller, in the header's text color, with the current page as a translucent fill of it.
+  &.widget-pager--header {
+    gap: 2px;
+
+    .widget-pager-step,
+    .widget-pager-number {
+      color: $color-header-text;
+      font-size: $smaller-font-size;
+      height: $widget-pager-header-target-size;
+      min-width: $widget-pager-header-target-size;
+
+      &:hover:not(:disabled) {
+        background: color-mix(in srgb, $color-header-text 15%, transparent);
+      }
+    }
+
+    .widget-pager-number.widget-pager-number--current {
+      background: color-mix(in srgb, $color-header-text 25%, transparent);
+      color: $color-header-text;
+    }
+
+    .widget-pager-gap {
+      color: $color-header-text;
+      opacity: 0.7;
+    }
+
+    .widget-pager-chevron {
+      height: 14px;
+      width: 14px;
+    }
   }
 }

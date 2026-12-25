@@ -5,6 +5,26 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Agenda on WidgetPager; Suggested Actions confidence labels, bulk dismiss, all-pages menus, five rows when two cells tall
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/widget-pager.jsx` and `lib/dashboard/styles/widget-pager.scss`: new `tone="header"` variant, smaller and drawn in the header text color, for a pager inside a widget's header bar.
+- `lib/dashboard/agenda.jsx` and `lib/dashboard/styles/agenda.scss`: the header's ◀ 1 / 2 ▶ is replaced by `WidgetPager` in the header tone, and the old arrow styles are removed.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`:
+  - Each tag's badge shows the rater's confidence (`confidenceLabel`: Confident 90+, Prospective 70–89, Maybe? under 70), still colored by relevance. "best guess" is no longer appended.
+  - A tag on 3+ notes shows "Used by N notes" on a second line. `tagBadgeDetails` now returns `usageText`, and its tooltip explains the score, the scale, and the note count.
+  - The summary band now has Dismiss all N shown between Refresh and Apply all N shown (`SummaryBulkAction`). With 3+ open suggestions and more beyond this page, a ▾ beside each opens a menu that applies or dismisses every suggestion on every page.
+  - Refresh uses an SVG icon centered in its button.
+  - `useNoteStates` gains `runNotesAction` for several notes at once.
+  - `suggestionsPerPage`: 3 rows in one cell, 5 in two.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`: added `applySuggestedTagsToNotes` and `dismissTagSuggestions`, which record every note's status in a single state write (`_recordSuggestionStatuses`, `_addNoteTags`). The single-note functions wrap them.
+- `lib/dashboard/styles/suggested-actions.scss`: bulk action, menu, refresh icon, two-line chip body, and usage line styles.
+- `test/agenda.test.js` and `test/suggested-actions-widget.test.js`: updated for the shared pager and confidence labels. Added tests for dismiss-all-shown in one write, the all-pages Apply menu, no menu when everything fits on one page, five rows when two cells tall, `confidenceLabel`, and `suggestionsPerPage`.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-24 — Optional two-column width for Suggested Actions
 
 **Model** OpenAI GPT-6

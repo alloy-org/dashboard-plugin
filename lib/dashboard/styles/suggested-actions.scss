@@ -1,8 +1,9 @@
-// Suggested Actions widget: the header every widget shares, a tinted band with the count and Apply-all, a paged list
-// of notes on alternating fills, and a footer band holding the shown range and the pager. Each row holds the note (name with the
-// tags it has, its opening rendered from markdown and clipped to two lines, summary line), its recommended tags as
-// monospace toggle chips with a relevance-colored count badge, a two-line Apply button (outlined when the tag is only a
-// best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
+// Suggested Actions widget: the header every widget shares, a tinted band with the count, Refresh, and the bulk Dismiss
+// and Apply links with their all-pages menus, a paged list of notes on alternating fills, and a footer band holding the
+// shown range and the pager. Each row holds the note (name with the tags it has, its opening rendered from markdown and
+// clipped to two lines, summary line), its recommended tags as monospace toggle chips with a relevance-colored
+// confidence badge and, for a well-used tag, a usage line beneath, a two-line Apply button (outlined when the tag is
+// only a best guess), and a dismiss ×. The row lays out by the widget's own width: one line of
 // four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
 // Fills come from the host palette, so each theme bands the widget in its own colors.
 
@@ -59,17 +60,26 @@ $suggested-actions-tag-mark-size: 20px;
   }
 
   .suggested-actions-refresh-button,
-  .suggested-actions-apply-all {
+  .suggested-actions-bulk-button,
+  .suggested-actions-bulk-menu-toggle {
     background: none;
     border: none;
     color: $color-text;
     cursor: pointer;
     padding: $sp-xs;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
   }
 
+  // The icon is centered in the button, so it lines up with the text beside it.
   .suggested-actions-refresh-button {
-    font-size: $large-font-size;
-    line-height: 1;
+    align-items: center;
+    border-radius: $radius-sm;
+    display: inline-flex;
+    justify-content: center;
     opacity: 0.7;
 
     &:hover {
@@ -77,11 +87,70 @@ $suggested-actions-tag-mark-size: 20px;
     }
   }
 
-  .suggested-actions-apply-all {
+  .suggested-actions-refresh-icon {
+    display: block;
+  }
+
+  // A bulk action: its link for the rows shown and, beside it, the ▾ that opens its all-pages menu below.
+  .suggested-actions-bulk-action {
+    align-items: center;
+    display: inline-flex;
+    position: relative;
+  }
+
+  .suggested-actions-bulk-button {
     font-weight: 600;
     text-decoration: underline;
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
+  }
+
+  // Dismissing is the lesser action, so its link is lighter than Apply's.
+  .suggested-actions-bulk-action--dismiss .suggested-actions-bulk-button {
+    font-weight: 500;
+    text-decoration-thickness: 1px;
+  }
+
+  .suggested-actions-bulk-menu-toggle {
+    border-radius: $radius-sm;
+    font-weight: 600;
+    padding: $sp-xs 6px;
+
+    &:hover:not(:disabled),
+    &[aria-expanded="true"] {
+      background: color-mix(in srgb, $color-text 10%, transparent);
+    }
+  }
+
+  .suggested-actions-bulk-menu {
+    background: $color-bg-card;
+    border: 1px solid $color-border;
+    border-radius: $radius-md;
+    box-shadow: 0 6px 18px $color-overlay-shadow;
+    display: flex;
+    flex-direction: column;
+    padding: $sp-xs;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    white-space: nowrap;
+    z-index: 20;
+  }
+
+  .suggested-actions-bulk-menu-item {
+    background: none;
+    border: none;
+    border-radius: $radius-sm;
+    color: $color-text;
+    cursor: pointer;
+    font-weight: 600;
+    padding: $sp-sm $sp-md;
+    text-align: left;
+
+    &:hover,
+    &:focus-visible {
+      background: $color-bg-action-low;
+    }
   }
 
   .suggested-actions-message {
@@ -92,8 +161,8 @@ $suggested-actions-tag-mark-size: 20px;
     padding: $sp-lg;
   }
 
-  // A page holds three rows per cell of height; should they run taller than the cell, the list scrolls rather than
-  // hiding a row.
+  // A page holds three rows in one cell and five in two; should they run taller than the cells, the list scrolls
+  // rather than hiding a row.
   .suggested-actions-list {
     flex: 1;
     list-style: none;
@@ -281,6 +350,29 @@ $suggested-actions-tag-mark-size: 20px;
     color: $color-text-on-accent;
   }
 
+  // The tag's name and badges on the first line, and how many notes use it on a small second line.
+  .suggested-actions-tag-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .suggested-actions-tag-heading {
+    align-items: center;
+    display: flex;
+    gap: $sp-sm;
+    min-width: 0;
+  }
+
+  .suggested-actions-tag-usage {
+    color: $color-text-secondary;
+    font-family: $font-sans;
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
   .suggested-actions-tag-name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -309,9 +401,9 @@ $suggested-actions-tag-mark-size: 20px;
     white-space: nowrap;
   }
 
-  // How many notes carry the tag, on a fill running from yellow to deep green with its relevance; the fill and text
+  // The rater's confidence in the tag, on a fill running from yellow to deep green with its relevance; the fill and text
   // colors are set inline from the relevance.
-  .suggested-actions-tag-rating {
+  .suggested-actions-tag-confidence {
     border-radius: $radius-sm;
     cursor: help;
     display: inline-block;

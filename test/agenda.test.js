@@ -151,24 +151,21 @@ describe("AgendaWidget", () => {
     });
     await flushAsync();
 
-    expect(container.querySelector(".agenda-pagination")).not.toBeNull();
+    expect(container.querySelector(".widget-pager--header")).not.toBeNull();
     expect(container.textContent).toContain("Alpha day task");
     expect(container.textContent).toContain("Bravo day task");
     expect(container.textContent).toContain("Charlie day task");
     expect(container.textContent).not.toContain("Delta day task");
 
-    const indicator = container.querySelector(".agenda-page-indicator");
-    expect(indicator?.textContent?.trim()).toBe("1 / 2");
+    expect(container.querySelector(".widget-pager [aria-current='page']")?.textContent).toBe("1");
 
-    const arrows = container.querySelectorAll(".agenda-page-arrow");
-    expect(arrows.length).toBe(2);
-    const forward = arrows[1];
+    const forward = container.querySelector(".widget-pager [aria-label='Next page']");
     expect(forward.hasAttribute("disabled")).toBe(false);
 
     await act(async () => { forward.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await flushAsync();
 
-    expect(indicator?.textContent?.trim()).toBe("2 / 2");
+    expect(container.querySelector(".widget-pager [aria-current='page']")?.textContent).toBe("2");
     expect(container.textContent).toContain("Delta day task");
     expect(container.textContent).not.toContain("Alpha day task");
   });
@@ -196,7 +193,7 @@ describe("AgendaWidget", () => {
     });
     await flushAsync();
 
-    expect(container.querySelector(".agenda-pagination")).toBeNull();
+    expect(container.querySelector(".widget-pager")).toBeNull();
   });
 
   it("jumps to the page that contains selectedDate after mount", async () => {
@@ -225,7 +222,7 @@ describe("AgendaWidget", () => {
     });
     await flushAsync();
 
-    expect(container.querySelector(".agenda-page-indicator")?.textContent?.trim()).toBe("2 / 2");
+    expect(container.querySelector(".widget-pager [aria-current='page']")?.textContent).toBe("2");
     expect(container.textContent).toContain("Page two only");
     expect(container.textContent).not.toContain("Page one A");
   });
