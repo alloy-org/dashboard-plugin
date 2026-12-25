@@ -19,7 +19,7 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
   - `useNoteStates` gains `runNotesAction` for several notes at once.
   - `suggestionsPerPage`: 3 rows in one cell, 5 in two.
 - `lib/dashboard/suggested-actions/suggested-actions-service.js`: added `applySuggestedTagsToNotes` and `dismissTagSuggestions`, which record every note's status in a single state write (`_recordSuggestionStatuses`, `_addNoteTags`). The single-note functions wrap them.
-- `lib/dashboard/styles/suggested-actions.scss`: bulk action, menu, refresh icon, two-line chip body, and usage line styles.
+- `lib/dashboard/styles/suggested-actions.scss`: bulk action, menu, refresh icon, two-line chip body, and usage line styles. The tags column gets the larger share of a full-width row (0.8fr / 1.3fr) and the confidence badge is 11px, so two chips with their confidence words still share a line and three rows fit one cell.
 - `test/agenda.test.js` and `test/suggested-actions-widget.test.js`: updated for the shared pager and confidence labels. Added tests for dismiss-all-shown in one write, the all-pages Apply menu, no menu when everything fits on one page, five rows when two cells tall, `confidenceLabel`, and `suggestionsPerPage`.
 - `build/compiled.js`: rebuilt.
 
