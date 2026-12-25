@@ -8,8 +8,8 @@ import { shouldShowSuggestedActions, suggestionScore, suggestionsByScore,
 import { componentsWithSuggestedActions, rowStartIndexesFromComponents,
   widgetIdsKeepingSuggestedActions } from "dashboard/suggested-actions/suggested-actions-placement";
 import { LAYOUT_PROFILES, WIDGET_REGISTRY } from "dashboard/layout-profiles";
-import { applySuggestedTags, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent, openingMarkdownFromContent,
-  openTaskCountFromContent, recordSuggestionsSeen } from "dashboard/suggested-actions/suggested-actions-service";
+import { applySuggestedTags, CONFIDENT_SUGGESTION_LIMIT, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent, openingMarkdownFromContent,
+  openTaskCountFromContent, readStoredTagSuggestions, recordSuggestionsSeen } from "dashboard/suggested-actions/suggested-actions-service";
 import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
   RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
 import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME, suggestedActionsStateFromContent } from "dashboard/suggested-actions/suggested-actions-store";
@@ -62,6 +62,22 @@ function memoryApp(notes = [], methods = {}) {
     }),
     ...methods,
   };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc A memory app whose Suggested Actions data note holds a fresh catalog and the given pending suggestions, with a
+//   note for each.
+// @param {Array<object>} entries - { rating, tags = [], uuid }: each note's best tag rating and the tags it has; a
+//   second recommendation rated 80 follows a best tag rated 90 or more.
+// @returns {object} The app.
+function appWithPendingSuggestions(entries) {
+  const ratedAt = NOW.toISOString();
+  const tagSuggestions = Object.fromEntries(entries.map(({ rating, uuid }) => [uuid, { noteName: uuid, ratedAt,
+    recommendations: rating >= 90 ? [{ rating, tag: "work" }, { rating: 80, tag: "health" }] : [{ rating, tag: "work" }],
+    status: "pending" }]));
+  const state = { tagCatalog: { builtAt: ratedAt, tags: [{ exampleNoteNames: [], noteCount: 2, text: "work" }] }, tagSuggestions, version: 1 };
+  const notes = entries.map(({ tags = [], uuid }) => ({ name: uuid, tags, updated: ratedAt, uuid }));
+  return memoryApp([...notes, { content: noteContentFromSuggestedActionsState(state), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" }]);
 }
 
 describe("tag catalog", () => {
@@ -213,6 +229,15 @@ describe("score and visibility", () => {
     expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["fresh", "seen"]);
   });
 
+  it("orders by confidence tier first, so a stale Confident suggestion stays above fresh less confident ones", () => {
+    const staleConfident = { noteUpdatedAt: daysAgo(10), noteUuid: "stale-confident", recommendations: [{ rating: 95, tag: "work" }], seenCount: 1 };
+    const freshProspective = { ...freshSuggestion, noteUuid: "fresh-prospective", recommendations: [{ rating: 85, tag: "work" }] };
+    const freshMaybe = { ...freshSuggestion, noteUuid: "fresh-maybe", recommendations: [{ rating: 65, tag: "work" }] };
+    const freshConfident = { ...freshSuggestion, noteUuid: "fresh-confident" };
+    const ordered = suggestionsByScore([freshMaybe, freshProspective, staleConfident, freshConfident], { now: NOW });
+    expect(ordered.map(suggestion => suggestion.noteUuid)).toEqual(["fresh-confident", "stale-confident", "fresh-prospective", "fresh-maybe"]);
+  });
+
   it("counts a showing of each seen note's suggestion in one write", async () => {
     const ratedAt = new Date().toISOString();
     const storedState = { tagCatalog: null, tagSuggestions: { first: { ratedAt, recommendations: [], seenCount: 1 },
@@ -330,6 +355,43 @@ describe("loading and applying suggestions", () => {
     const reloaded = await loadTagSuggestions(app, { candidateFinder, catalogReader, endpointFactory: async () => endpoint, now: NOW });
     expect(reloaded.suggestions).toEqual([]);
     expect(catalogReader).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks for no more notes once the Confident limit is waiting", async () => {
+    const entries = Array.from({ length: CONFIDENT_SUGGESTION_LIMIT }, (_unused, index) => ({ rating: 95, uuid: `confident-${ index }` }));
+    const app = appWithPendingSuggestions([...entries, { rating: 60, uuid: "maybe" }]);
+    const candidateFinder = jest.fn(async () => []);
+    const endpointFactory = jest.fn(async () => null);
+    const loaded = await loadTagSuggestions(app, { candidateFinder, endpointFactory, now: NOW });
+    expect(candidateFinder).not.toHaveBeenCalled();
+    expect(endpointFactory).not.toHaveBeenCalled();
+    expect(loaded.suggestions).toHaveLength(CONFIDENT_SUGGESTION_LIMIT + 1);
+    expect(loaded.unratedCount).toBe(0);
+  });
+
+  it("stops rating as soon as new notes bring the Confident suggestions to the limit", async () => {
+    const entries = Array.from({ length: CONFIDENT_SUGGESTION_LIMIT - 1 }, (_unused, index) => ({ rating: 95, uuid: `confident-${ index }` }));
+    const app = appWithPendingSuggestions(entries);
+    const candidateUuids = ["new-1", "new-2", "new-3"];
+    candidateUuids.forEach(uuid => app.notes.set(uuid, { content: "Plans", name: uuid, tags: [], updated: NOW.toISOString(), uuid }));
+    const candidateFinder = jest.fn(async () => candidateUuids.map(uuid => ({ content: "Plans", hasTasks: false,
+      noteHandle: { name: uuid, tags: [], updated: NOW.toISOString(), uuid }, openCount: null, reasons: [CANDIDATE_REASON.untagged] })));
+    const requester = jest.fn(async ({ questions }) => ({ answers: Object.fromEntries(Object.keys(questions).map(name => [name, { score: 10, type: "score" }])) }));
+    const endpoint = DecisionsEndpoint.fromRequester(requester);
+    const loaded = await loadTagSuggestions(app, { candidateFinder, endpointFactory: async () => endpoint, now: NOW });
+    expect(requester).toHaveBeenCalledTimes(1);
+    expect(loaded.suggestions.map(suggestion => suggestion.noteUuid)).toContain("new-1");
+    expect(loaded.suggestions.map(suggestion => suggestion.noteUuid)).not.toContain("new-2");
+    expect(loaded.unratedCount).toBe(0);
+  });
+
+  it("offers a note that already has a tag only Confident tags, treating daily-jots as no tag", async () => {
+    const app = appWithPendingSuggestions([{ rating: 95, tags: ["home"], uuid: "tagged-confident" },
+      { rating: 80, tags: ["home"], uuid: "tagged-prospective" }, { rating: 80, tags: ["daily-jots"], uuid: "jot-prospective" },
+      { rating: 95, uuid: "untagged-confident" }]);
+    const suggestions = await readStoredTagSuggestions(app);
+    const tagsByNote = Object.fromEntries(suggestions.map(suggestion => [suggestion.noteUuid, suggestion.recommendations.map(({ tag }) => tag)]));
+    expect(tagsByNote).toEqual({ "jot-prospective": ["work"], "tagged-confident": ["work"], "untagged-confident": ["work", "health"] });
   });
 
   it("reduces a note's opening to plain text", () => {

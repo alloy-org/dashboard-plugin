@@ -5,6 +5,21 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-25 — Suggested Actions: Confident limit, tier-first ordering, Confident-only tags for tagged notes
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/tag-fit-rating.js`: `CONFIDENT_MINIMUM_RATING`, `PROSPECTIVE_MINIMUM_RATING` (moved from the widget), `CONFIDENCE_TIER`, `confidenceTierFromRating`, and `isConfidentSuggestion`.
+- `lib/dashboard/suggested-actions/suggested-actions-score.js`: `suggestionsByScore` orders by the best tag's confidence tier first, then score, so seen or stale penalties never push a Confident row below a less confident one.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`:
+  - `CONFIDENT_SUGGESTION_LIMIT` (10): a load reads the waiting suggestions first and, when 10 are Confident, skips candidate finding and rating and reports `unratedCount` 0; otherwise `_rateCandidates` stops once newly rated notes reach the limit.
+  - `readStoredTagSuggestions` keeps only Confident recommendations for a note with a tag other than daily-jots (`_recommendationsAllowedForNoteTags`), dropping the note when none remain.
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: imports the shared tier constants.
+- `test/suggested-actions.test.js`: tier-first ordering, skipping the search at the limit, stopping mid-load at the limit, and Confident-only tags for tagged notes.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-25 — Suggested Actions: count-only Apply label, Dismiss when no tag is selected, one-line preview
 
 **Model:** Claude Opus 5.5

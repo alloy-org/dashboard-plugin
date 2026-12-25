@@ -19,7 +19,7 @@ import "dashboard/styles/suggested-actions.scss";
 import { SEEN_DWELL_MILLISECONDS, suggestionsByScore } from "dashboard/suggested-actions/suggested-actions-score";
 import { applySuggestedTagsToNotes, dismissTagSuggestions, loadTagSuggestionsOnce, recordSuggestionsSeen,
   undoAppliedTags } from "dashboard/suggested-actions/suggested-actions-service";
-import { ADDITIONAL_TAG_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
+import { ADDITIONAL_TAG_MINIMUM_RATING, CONFIDENT_MINIMUM_RATING, PROSPECTIVE_MINIMUM_RATING } from "dashboard/suggested-actions/tag-fit-rating";
 import { CANDIDATE_REASON } from "dashboard/suggested-actions/tag-note-candidates";
 import WidgetPager from "dashboard/widget-pager";
 import WidgetWrapper, { WidgetSizeContext } from "dashboard/widget-wrapper";
@@ -42,10 +42,8 @@ const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "
 // The words for how well a tag fits, by the lowest relevance each applies from, following the rating rubric's steps.
 const RELEVANCE_LABELS = [[95, "Exact match"], [90, "Excellent match"], [80, "Strong match"], [70, "Good match"], [60, "Fair match"],
   [0, "Weak match"]];
-// The word for how confident the rater is that a tag fits, by the lowest relevance each applies from. Confident starts
-// where a tag is good enough to offer beside a better one.
-const PROSPECTIVE_MINIMUM_RATING = 70;
-const CONFIDENCE_LABELS = [[ADDITIONAL_TAG_MINIMUM_RATING, "Confident"], [PROSPECTIVE_MINIMUM_RATING, "Prospective"], [0, "Maybe?"]];
+// The word for how confident the rater is that a tag fits, by the lowest relevance each applies from.
+const CONFIDENCE_LABELS = [[CONFIDENT_MINIMUM_RATING, "Confident"], [PROSPECTIVE_MINIMUM_RATING, "Prospective"], [0, "Maybe?"]];
 // Notes a tag must be on before its chip says, under its name, how many use it.
 const USAGE_LINE_MINIMUM_NOTES = 3;
 // Open suggestions there must be before the bulk actions offer a menu that reaches every page.
