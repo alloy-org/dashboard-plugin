@@ -5,6 +5,22 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-24 — Decision log expires after 90 days in monthly sections; frequently opened notes must be untagged
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggestion-decision-log.js`:
+  - Bullets go under a `## YYYY-MM` heading, started by whichever append first lacks it.
+  - Bullets older than `SUGGESTION_DECISION_RETENTION_DAYS` (90) are ignored when read.
+  - Starting a month clears the section of each month that ended more than 90 days ago (`expiredMonthHeadings`), with a section-scoped `replaceNoteContent`, leaving the heading.
+  - New exports `monthHeadingText` and `expiredMonthHeadings`.
+- `lib/dashboard/suggested-actions/tag-note-candidates.js`: frequently opened notes qualify only with no tag, since that kind never ages out of the search and an expired decision could otherwise bring a tagged note back.
+- `test/suggestion-decision-log.test.js`: expiry when read, expired months, starting the month heading once and clearing expired months.
+- `test/suggested-actions.test.js`: the frequently opened case now uses an untagged note and a once-tagged note that is excluded.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-24 — Tag suggestion decision log (rejected tags, tagged notes) and collapsing dismissed rows
 
 **Model:** Claude Opus 5.5

@@ -173,7 +173,7 @@ describe("candidate notes", () => {
       if (options.group === "taskLists") return taskHandles;
       if (options.group === "untagged") return [taskHandles[2], { created: daysAgo(4), name: "Long", tags: [], uuid: "long" },
         { created: daysAgo(4), name: "Short", tags: [], uuid: "short" }];
-      if (sortOrder === "opened") return [{ name: "Favorite", tags: ["one"], uuid: "favorite" }, { name: "Busy", tags: ["a", "b"], uuid: "busy" }];
+      if (sortOrder === "opened") return [{ name: "Favorite", tags: [], uuid: "favorite" }, { name: "Tagged once", tags: ["one"], uuid: "tagged-once" }];
       return [];
     });
     const app = memoryApp([{ content: "x".repeat(250), uuid: "long" }, { content: "brief", uuid: "short" }], { filterNotes,
