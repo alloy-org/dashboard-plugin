@@ -125,6 +125,7 @@
     span:last-child { color: $color-text-muted; }
   }
   .proposed-agenda-list { display: flex; flex: 1 0 auto; flex-direction: column; }
+  .proposed-agenda-preview-status { color: $color-text-secondary; font-size: $smaller-font-size; padding: $sp-sm 0; }
   .proposed-agenda-day-heading { background: $color-bg-secondary; color: $color-text-secondary; font-size: $smaller-font-size; padding: $sp-sm 0; }
   // Intrinsic time/action columns keep row alignment independent of pixel widths and offsets. The action column
   // stays beside the title at every width so a scheduled row costs one line of height, not two.

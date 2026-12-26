@@ -8,17 +8,17 @@ import { preparedDayRankingAwaiter } from "dashboard/work-queue/prepared-day-ran
 import LlmProviderSelector from "dashboard/llm-provider-selector";
 import NoConfigUpsell from "dashboard/no-config-upsell";
 import { pluginSettings, updatePluginSetting } from "plugin-data";
-import { PROPOSED_TASK_STATUS, saveAgendaReplacement } from "dashboard/proposed-agenda/proposed-agenda-archive";
+import { previewProposedAgenda, PROPOSED_TASK_STATUS, saveAgendaReplacement } from "dashboard/proposed-agenda/proposed-agenda-archive";
 import ProposedAgendaDateControl from "dashboard/proposed-agenda/proposed-agenda-date-control";
-import { activityKey, approveAllProposed, mergedAgendaRows, recordProposedRowStatuses,
+import { activityKey, approveAllProposed, defaultProposedAgendaDate, mergedAgendaRows, recordProposedRowStatuses,
   runProposedAgendaGeneration, scheduleProposedRow } from "dashboard/proposed-agenda/proposed-agenda-llm-generator";
 import ProposedAgendaMessage from "dashboard/proposed-agenda/proposed-agenda-message";
 import { populateAgendaNote, prepareAgendaNote } from "dashboard/proposed-agenda/proposed-agenda-note";
-import { DEFAULT_PRIORITY_KEY } from "dashboard/proposed-agenda/proposed-agenda-priority";
+import { DEFAULT_PRIORITY_KEY, priorityOptionFromKey } from "dashboard/proposed-agenda/proposed-agenda-priority";
 import ProposedAgendaPriorityControl from "dashboard/proposed-agenda/proposed-agenda-priority-control";
 import { agendaRowsGroupedByDay } from "dashboard/proposed-agenda/proposed-agenda-range";
-import { resolveProposedAgendaDate } from "dashboard/proposed-agenda/proposed-agenda-service";
 import { taskDomainCalendarSettingsUrl, taskDomainHasConnectedCalendar } from "dashboard/proposed-agenda/task-domain-calendar-connection";
+import { useDashboardRead } from "hooks/use-dashboard-read";
 import { isAmplenoteLlmAvailable } from "providers/amplenote-llm";
 import { refillAndRecordSuggestion } from "dashboard/suggestions/ranked-task-suggestions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +29,7 @@ import tippy from "tippy.js";
 import { amplenoteMarkdownRender, attachFootnotePopups } from "util/amplenote-markdown-render";
 import { TASK_READ_FAILED_ERROR_CODE } from "util/all-notes-tasks";
 import { calendarEventDateFromValue } from "util/calendar-utility";
-import { dateFromDateInput, dateKeyFromDateInput, formatClockLabel } from "util/date-utility";
+import { dateKeyFromDateInput, formatClockLabel } from "util/date-utility";
 import { snapDashboardAction } from "util/plausible";
 import WidgetWrapper from "dashboard/widget-wrapper";
 
@@ -183,8 +183,27 @@ function ActivityRow({ onDismiss, onOpenNote, onSchedule, row, scheduledKeys, ti
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc Show a naturally sized activity indicator while obligations and the proposed schedule load.
-function LoadingState({ dateControl }) {
+// @desc Keep saved suggestions entirely separate from actionable agenda rows. Plain text cannot open a note,
+//   dismiss a suggestion, or schedule a task before the current day's checks complete.
+// @param {object} props - Date navigation, optional saved time/title pairs and the user's clock format.
+// @returns {JSX.Element} A read-only preview or the original loading indicator on a miss.
+function LoadingState({ dateControl, preview, timeFormat }) {
+  if (preview?.length) {
+    return (
+      <WidgetWrapper widgetId={ WIDGET_ID }>
+        { dateControl }
+        <div className="proposed-agenda-preview-status" role="status">Checking saved suggestions against your tasks and calendar…</div>
+        <div className="proposed-agenda-list" aria-busy="true">
+          { preview.map(({ startMinutes, title }, index) => (
+            <div className="proposed-agenda-item" key={ index }>
+              <span className="proposed-agenda-time">{ formatClockLabel(startMinutes, timeFormat) }</span>
+              <span className="proposed-agenda-text">{ title }</span>
+            </div>
+          )) }
+        </div>
+      </WidgetWrapper>
+    );
+  }
   return (
     <WidgetWrapper widgetId={ WIDGET_ID }>
       { dateControl }
@@ -226,7 +245,16 @@ function CalendarConnectionPrompt({ domainName, domainUuid, onDismiss }) {
 // @param {object} props - { app, calendarEvents, currentDate, dateRange, defaultNoteUuid, providerApiKey,
 //   providerEm, taskDomainName, taskDomainUUID, timeFormat }.
 //   - {object|null} dateRange - Optional { endAt, startAt } unix-second window.
-export default function ProposedAgendaWidget({ app, calendarEvents, currentDate, dateRange = null, defaultNoteUuid,
+export default function ProposedAgendaWidget(props) {
+  return <DomainAgenda key={ props.taskDomainUUID || "all" } { ...props } />;
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Keep actions and in-flight preview reads scoped to one domain. A change of domain remounts this
+//   component before the new calendar arrives, removing the previous domain's actionable rows immediately.
+// @param {object} props - ProposedAgendaWidget inputs for the current selection.
+// @returns {JSX.Element} Loading, unavailable or interactive agenda.
+function DomainAgenda({ app, calendarEvents, currentDate, dateRange = null, defaultNoteUuid,
     providerApiKey, providerEm, taskDomainName, taskDomainUUID, timeFormat }) {
   // The widget's persisted "Today's priority" and AI-provider choices, seeded from the same SETTING_KEYS
   const persistedPriorityKey = pluginSettings()[SETTING_KEYS.PROPOSED_AGENDA_PRIORITY] || null;
@@ -234,6 +262,25 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
 
   // Key the range by value so equivalent object literals do not regenerate.
   const dateRangeKey = dateRange ? `${ dateRange.startAt }-${ dateRange.endAt }` : null;
+
+  // ----------------------------------------------------------------------------------------------
+  // @desc Start the read-only lookup at mount, independently of the calendar and task requests. Retire it
+  //   after the first result, including failures, so a retry or explicit regeneration cannot replay old rows.
+  const work = useDashboardWork();
+  const [loading, setLoading] = useState(true);
+  const [initialLoad, setInitialLoad] = useState(true);
+  const [modelProviderEm, setModelProviderEm] = useState(persistedProviderEm || providerEm || null);
+  const [priorityKey, setPriorityKey] = useState(persistedPriorityKey || DEFAULT_PRIORITY_KEY);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const fallbackDate = defaultProposedAgendaDate(currentDate);
+  const previewEnabled = initialLoad && loading && taskDomainName && !dateRange && !selectedDate;
+  const previewKey = previewEnabled ? `${ taskDomainUUID || "all" }:${ dateKeyFromDateInput(fallbackDate) }` : null;
+  const preview = useDashboardRead(previewKey, () => previewProposedAgenda(app, { date: fallbackDate, domainName: taskDomainName,
+    domainUuid: taskDomainUUID || null, priorityKey: priorityOptionFromKey(priorityKey).key,
+    providerEm: modelProviderEm || pluginSettings()[SETTING_KEYS.LLM_PROVIDER_MODEL] || "default" }), "agendaPreview", work).value;
+  useEffect(() => {
+    if (!loading) setInitialLoad(false);
+  }, [loading]);
 
   // ------------------------------------------------------------------------------------------
   // @desc Keys the calendar events by value for the same reason dateRangeKey exists: useExternalCalendarEvents
@@ -247,7 +294,8 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
   // was given at all, and generation proceeds.
   const [calendarWaitExpired, setCalendarWaitExpired] = useState(false);
   const calendarPending = calendarEvents === null && calendarWaitExpired;
-  const awaitingCalendarEvents = calendarEvents === null && !calendarWaitExpired;
+  // A visible saved draft can wait for the bounded calendar request without running an unchecked second draft.
+  const awaitingCalendarEvents = calendarEvents === null && (!calendarWaitExpired || !!preview?.length);
   const pendingGenerationRanRef = useRef(false);
   useEffect(() => {
     if (!awaitingCalendarEvents) return undefined;
@@ -273,10 +321,7 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
   const [calendarPromptDismissed, setCalendarPromptDismissed] = useState(() => !!pluginSettings()[SETTING_KEYS.PROPOSED_AGENDA_CALENDAR_PROMPT_DISMISSED]);
   const [hasConnectedCalendar, setHasConnectedCalendar] = useState(null);
   const [isFutureDay, setIsFutureDay] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [modelProviderEm, setModelProviderEm] = useState(persistedProviderEm || providerEm || null);
   const [obligations, setObligations] = useState([]);
-  const [priorityKey, setPriorityKey] = useState(persistedPriorityKey || DEFAULT_PRIORITY_KEY);
   const [projectNotice, setProjectNotice] = useState(null);
   const [proposed, setProposed] = useState([]);
   const [providerPopupOpen, setProviderPopupOpen] = useState(false);
@@ -284,12 +329,10 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
   const [recordDomainUuid, setRecordDomainUuid] = useState(taskDomainUUID || null);
   const [recordProviderEm, setRecordProviderEm] = useState(null);
   const [reserveTasks, setReserveTasks] = useState([]);
-  const [selectedDate, setSelectedDate] = useState(null);
   const generationRef = useRef(0);
   const [scheduledKeys, setScheduledKeys] = useState(() => new Set());
   // A cache miss has the Dashboard's work queue prepare the day's shared ranking first; read through a ref so the
   // runtime arriving after mount does not regenerate the agenda.
-  const work = useDashboardWork();
   const rankingPreparer = useMemo(() => preparedDayRankingAwaiter(work?.runtime?.durable || null), [work]);
   const rankingPreparerRef = useRef(rankingPreparer);
   rankingPreparerRef.current = rankingPreparer;
@@ -456,13 +499,12 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
 
   useWidgetLoadedEvent(WIDGET_ID, !loading && !error, !!error);
 
-  const fallbackDate = resolveProposedAgendaDate(dateFromDateInput(currentDate || new Date()));
   const dateValue = selectedDate || dateKeyFromDateInput(proposed[0]?.targetMidnightSeconds || fallbackDate);
   const datedRows = proposed.filter(row => row.targetMidnightSeconds);
   const savedDates = [...new Set(datedRows.map(row => dateKeyFromDateInput(row.targetMidnightSeconds)))];
   const dateControl = <ProposedAgendaDateControl calendarEvents={ calendarEvents } dateLabel={ dateLabel }
     dateValue={ dateValue } onSelectDate={ setSelectedDate } savedDates={ savedDates } />;
-  if (loading) return <LoadingState dateControl={ dateControl } />;
+  if (loading) return <LoadingState dateControl={ dateControl } preview={ preview } timeFormat={ timeFormat } />;
   if (error) {
     const envApiKey = (typeof process !== "undefined" && process.env?.OPEN_AI_ACCESS_TOKEN) || "";
     const hasLlmConfig = !!(envApiKey || providerApiKey);
