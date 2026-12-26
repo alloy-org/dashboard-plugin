@@ -5,6 +5,16 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Suggested Actions: never offer tags to the most recent daily-jots note
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/tag-note-candidates.js`: new `latestCreatedNoteUuid(handles)`. `findTagNoteCandidates` reads the daily-jots notes once, finds the newest by `created` (the first handle when none is readable), and drops it from every candidate kind, including outside-a-task-domain. `isEffectivelyUntagged` now takes that UUID in place of today's jot name, so yesterday's jot is also held back until a newer one exists.
+- `test/suggested-actions.test.js`: `isEffectivelyUntagged` by UUID, `latestCreatedNoteUuid`, and the finder leaving out the latest jot.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-26 — Suggested Actions: no new tags for tagged notes, tags ordered by relevance, 90-day creation window
 
 Rebased onto the Confident-limit work (`CONFIDENT_SUGGESTION_LIMIT`, 10), which this keeps in place of an earlier

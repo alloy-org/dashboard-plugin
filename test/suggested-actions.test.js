@@ -16,7 +16,8 @@ import { noteContentFromSuggestedActionsState, SUGGESTED_ACTIONS_NOTE_NAME, sugg
 import { lineageFromTag, tagCatalogFromNoteHandles } from "dashboard/suggested-actions/tag-catalog";
 import { hierarchyAdjustedRatings, recommendationsForTaggedState, recommendedTagsFromRatings, tagFitRatingFromResponse,
   tagFitRequests } from "dashboard/suggested-actions/tag-fit-rating";
-import { CANDIDATE_REASON, carriesFilingTag, findTagNoteCandidates, isEffectivelyUntagged, isRecentlyCreated } from "dashboard/suggested-actions/tag-note-candidates";
+import { CANDIDATE_REASON, carriesFilingTag, findTagNoteCandidates, isEffectivelyUntagged, isRecentlyCreated,
+  latestCreatedNoteUuid } from "dashboard/suggested-actions/tag-note-candidates";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
 const DAY_MILLISECONDS = 86400000;
@@ -190,10 +191,30 @@ describe("generally recommended tags", () => {
 });
 
 describe("candidate notes", () => {
-  it("treats a note with only daily-jots as untagged unless it is today's jot", () => {
-    expect(isEffectivelyUntagged({ name: "December 20th, 2026", tags: ["daily-jots"] }, "December 23rd, 2026")).toBe(true);
-    expect(isEffectivelyUntagged({ name: "December 23rd, 2026", tags: ["daily-jots"] }, "December 23rd, 2026")).toBe(false);
-    expect(isEffectivelyUntagged({ name: "Plan", tags: ["work"] }, "December 23rd, 2026")).toBe(false);
+  it("treats a note with only daily-jots as untagged unless it is the most recent jot", () => {
+    expect(isEffectivelyUntagged({ tags: ["daily-jots"], uuid: "older-jot" }, "latest-jot")).toBe(true);
+    expect(isEffectivelyUntagged({ tags: ["daily-jots"], uuid: "latest-jot" }, "latest-jot")).toBe(false);
+    expect(isEffectivelyUntagged({ tags: ["work"], uuid: "plan" }, "latest-jot")).toBe(false);
+  });
+
+  it("picks the most recently created note, or the first when no creation time is readable", () => {
+    expect(latestCreatedNoteUuid([{ created: daysAgo(5), uuid: "older" }, { created: daysAgo(1), uuid: "newer" }])).toBe("newer");
+    expect(latestCreatedNoteUuid([{ uuid: "first" }, { uuid: "second" }])).toBe("first");
+    expect(latestCreatedNoteUuid([])).toBeNull();
+  });
+
+  it("never offers tags to the most recent daily-jots note, even when it is outside a task domain", async () => {
+    const jotHandles = [{ changed: daysAgo(1), created: daysAgo(3), name: "Older jot", tags: ["daily-jots"], uuid: "older-jot" },
+      { changed: daysAgo(1), created: daysAgo(1), name: "Latest jot", tags: ["daily-jots"], uuid: "latest-jot" }];
+    const filterNotes = jest.fn(async options => {
+      if (options.group === "taskLists") return jotHandles;
+      if (options.tag === "daily-jots") return jotHandles;
+      return [];
+    });
+    const app = memoryApp([], { filterNotes, getTaskDomains: jest.fn(async () => [{ notes: [], uuid: "domain" }]) });
+    const candidates = await findTagNoteCandidates(app, { now: NOW });
+    const candidateUuids = candidates.map(candidate => candidate.noteHandle.uuid);
+    expect(candidateUuids).toEqual(["older-jot"]);
   });
 
   it("finds untagged, out-of-domain, and frequently opened notes", async () => {
