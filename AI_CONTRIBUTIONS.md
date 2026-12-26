@@ -5,6 +5,14 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Keep widget settings popups on screen in the right column
+
+**Model** Claude Opus 5.5
+
+- `lib/dashboard/config-popup.jsx` now portals the centered modal to `document.body`. A grid cell's `transform` and `filter` made it the containing block for the `position: fixed` overlay, so Victory Value, Mood and other widgets in the right column centered their settings popup partly off screen. The `scrollTop`-anchored mode (Dashboard settings) still renders in place.
+
+---
+
 ## 2026-12-26 — Preview saved Proposed Agenda suggestions during validation
 
 **Model** GPT-6

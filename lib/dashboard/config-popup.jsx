@@ -5,6 +5,7 @@
  * Prompt summary: "popup component for widget configuration with onSubmit, onCancel, and content props"
  */
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import "styles/config-popup.scss"
 
 // [Claude] Task: render a modal popup overlay with settings content and Submit/Cancel buttons
@@ -17,6 +18,21 @@ import "styles/config-popup.scss"
 // Prompt: "translate this project to render components with JSX instead"
 // [Claude Opus 5 (1M context)] Task: optional footerLeft slot so a caller can put status text opposite the buttons
 // Prompt: "stick it on the left side of the button row with align-items: center"
+// ------------------------------------------------------------------------------------------
+// @desc Render a widget settings popup. The centered modal mode is portaled to document.body because a dashboard
+//   grid cell carries `transform` and `filter`, which make it the containing block for a `position: fixed`
+//   descendant: rendered in place, the overlay would be laid out against the cell instead of the viewport, so a
+//   widget in the right column centered its popup half off the right edge. The scrollTop mode is anchored to the
+//   document by absolute positioning and renders in place.
+// @param {Object} props
+//   - {string} [title] - Heading shown above the body
+//   - {Function} onSubmit - Called when the submit button is clicked
+//   - {Function} onCancel - Called on Cancel, a backdrop click, or (scrollTop mode) a mousedown outside the popup
+//   - {string} [submitLabel] - Submit button text
+//   - {ReactNode} children - Popup body
+//   - {ReactNode} [footerLeft] - Content placed at the left of the button row
+//   - {number} [scrollTop] - When given, anchor the popup at this document offset instead of centering a modal
+// @returns {ReactElement} The popup, portaled to document.body in modal mode
 export default function ConfigPopup({ title, onSubmit, onCancel, submitLabel = 'Submit', children, footerLeft, scrollTop }) {
   const containerRef = useRef(null);
 
@@ -34,7 +50,7 @@ export default function ConfigPopup({ title, onSubmit, onCancel, submitLabel = '
         alignItems: 'flex-start', padding: '16px' }
     : undefined;
 
-  return (
+  const popup = (
     <div
       className="config-popup-overlay"
       style={overlayStyle}
@@ -59,4 +75,6 @@ export default function ConfigPopup({ title, onSubmit, onCancel, submitLabel = '
       </div>
     </div>
   );
+  const canPortal = scrollTop === undefined && typeof document !== "undefined" && document.body;
+  return canPortal ? createPortal(popup, document.body) : popup;
 }
