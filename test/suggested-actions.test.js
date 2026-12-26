@@ -8,7 +8,7 @@ import { shouldShowSuggestedActions, suggestionScore, suggestionsByScore,
 import { componentsWithSuggestedActions, rowStartIndexesFromComponents,
   widgetIdsKeepingSuggestedActions } from "dashboard/suggested-actions/suggested-actions-placement";
 import { LAYOUT_PROFILES, WIDGET_REGISTRY } from "dashboard/layout-profiles";
-import { applySuggestedTags, CONFIDENT_SUGGESTION_LIMIT, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent, openingMarkdownFromContent,
+import { applySuggestedTags, CHANGED_NOTES_ONLY_SUGGESTION_COUNT, CONFIDENT_SUGGESTION_LIMIT, displayExcerptFromContent, loadTagSuggestions, noteExcerptFromContent, openingMarkdownFromContent,
   openTaskCountFromContent, readStoredTagSuggestions, recordSuggestionsSeen } from "dashboard/suggested-actions/suggested-actions-service";
 import { catalogTagsWithRecommendedTags, GENERALLY_RECOMMENDED_TAGS,
   RECOMMENDED_TAGS_CATALOG_LIMIT } from "dashboard/suggested-actions/recommended-tags";
@@ -70,13 +70,15 @@ function memoryApp(notes = [], methods = {}) {
 //   note for each.
 // @param {Array<object>} entries - { rating, tags = [], uuid }: each note's best tag rating and the tags it has; a
 //   second recommendation rated 80 follows a best tag rated 90 or more.
+// @param {object} [options] - { lastAnalyzedAt = null }: the stored time of the last completed analysis.
 // @returns {object} The app.
-function appWithPendingSuggestions(entries) {
+function appWithPendingSuggestions(entries, { lastAnalyzedAt = null } = {}) {
   const ratedAt = NOW.toISOString();
   const tagSuggestions = Object.fromEntries(entries.map(({ rating, uuid }) => [uuid, { noteName: uuid, ratedAt,
     recommendations: rating >= 90 ? [{ rating, tag: "work" }, { rating: 80, tag: "health" }] : [{ rating, tag: "work" }],
     status: "pending" }]));
-  const state = { tagCatalog: { builtAt: ratedAt, tags: [{ exampleNoteNames: [], noteCount: 2, text: "work" }] }, tagSuggestions, version: 1 };
+  const state = { lastAnalyzedAt, tagCatalog: { builtAt: ratedAt, tags: [{ exampleNoteNames: [], noteCount: 2, text: "work" }] },
+    tagSuggestions, version: 1 };
   const notes = entries.map(({ tags = [], uuid }) => ({ name: uuid, tags, updated: ratedAt, uuid }));
   return memoryApp([...notes, { content: noteContentFromSuggestedActionsState(state), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" }]);
 }
@@ -237,6 +239,31 @@ describe("candidate notes", () => {
       outside: [CANDIDATE_REASON.outsideTaskDomain], "untagged-task": [CANDIDATE_REASON.untagged] });
     expect(candidates.find(candidate => candidate.noteHandle.uuid === "favorite").openCount).toBe(63);
   });
+
+  it("measures an untagged note by the text a reader sees, passing over a jot whose content is all hidden", async () => {
+    const hiddenJotContent = `\\\n\n# Completed tasks<!-- {"omit":true} -->\n\n- [x] ${ "Finish the quarterly review ".repeat(12) }`
+      + `<!-- {"uuid":"t1","completedAt":1797612468} -->\n\n[^1]: [stats]()\n\n    ![](https://images.amplenote.com/a/b.png)\n`;
+    const filterNotes = jest.fn(async options => (options.group === "untagged"
+      ? [{ created: daysAgo(4), name: "Hidden only", tags: [], uuid: "hidden" }, { created: daysAgo(4), name: "Written", tags: [], uuid: "written" }]
+      : []));
+    const app = memoryApp([{ content: hiddenJotContent, uuid: "hidden" }, { content: `# Ideas\n\n${ "A sentence worth keeping. ".repeat(10) }`,
+      uuid: "written" }], { filterNotes });
+    expect(hiddenJotContent.trim().length).toBeGreaterThan(200);
+    const candidates = await findTagNoteCandidates(app, { now: NOW });
+    expect(candidates.map(candidate => candidate.noteHandle.uuid)).toEqual(["written"]);
+  });
+
+  it("considers only notes changed after changedSince when asked, without reading the others", async () => {
+    const filterNotes = jest.fn(async options => (options.group === "untagged"
+      ? [{ created: daysAgo(9), name: "Stale", tags: [], updated: daysAgo(5), uuid: "stale" },
+        { created: daysAgo(9), name: "Fresh", tags: [], updated: daysAgo(1), uuid: "fresh" }]
+      : []));
+    const content = "x".repeat(250);
+    const app = memoryApp([{ content, uuid: "stale" }, { content, uuid: "fresh" }], { filterNotes });
+    const candidates = await findTagNoteCandidates(app, { changedSince: daysAgo(2), now: NOW });
+    expect(candidates.map(candidate => candidate.noteHandle.uuid)).toEqual(["fresh"]);
+    expect(app.getNoteContent).not.toHaveBeenCalledWith({ uuid: "stale" });
+  });
 });
 
 describe("note creation window", () => {
@@ -300,7 +327,8 @@ describe("score and visibility", () => {
 
   it("leaves out a stored suggestion for a note created more than 90 days ago", async () => {
     const ratedAt = NOW.toISOString();
-    const pending = { ratedAt, reasons: [CANDIDATE_REASON.untagged], recommendations: [{ rating: 95, tag: "work" }], status: "pending" };
+    const pending = { hasTasks: true, ratedAt, reasons: [CANDIDATE_REASON.untagged], recommendations: [{ rating: 95, tag: "work" }],
+      status: "pending" };
     const storedState = { tagCatalog: null, tagSuggestions: { old: pending, recent: pending }, version: 1 };
     const app = memoryApp([{ content: noteContentFromSuggestedActionsState(storedState), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" },
       { created: daysAgo(120), name: "Old", uuid: "old" }, { created: daysAgo(20), name: "Recent", uuid: "recent" }]);
@@ -454,12 +482,57 @@ describe("loading and applying suggestions", () => {
     expect(loaded.unratedCount).toBe(0);
   });
 
+  it("asks only for notes changed since the last analysis once enough suggestions are waiting, then records the analysis", async () => {
+    const lastAnalyzedAt = daysAgo(3);
+    const entries = Array.from({ length: CHANGED_NOTES_ONLY_SUGGESTION_COUNT }, (_unused, index) => ({ rating: 80, uuid: `maybe-${ index }` }));
+    const app = appWithPendingSuggestions(entries, { lastAnalyzedAt });
+    const candidateFinder = jest.fn(async () => []);
+    const endpoint = DecisionsEndpoint.fromRequester(async () => ({ answers: {} }));
+    await loadTagSuggestions(app, { candidateFinder, endpointFactory: async () => endpoint, now: NOW });
+    expect(candidateFinder).toHaveBeenCalledWith(app, { changedSince: lastAnalyzedAt, now: NOW });
+    const dataNote = [...app.notes.values()].find(note => note.name === SUGGESTED_ACTIONS_NOTE_NAME);
+    expect(suggestedActionsStateFromContent(dataNote.content).lastAnalyzedAt).toBe(NOW.toISOString());
+  });
+
+  it("considers every note while fewer suggestions are waiting, and records no analysis when nothing can rate", async () => {
+    const lastAnalyzedAt = daysAgo(3);
+    const app = appWithPendingSuggestions([{ rating: 80, uuid: "maybe" }], { lastAnalyzedAt });
+    const candidateFinder = jest.fn(async () => [{ content: "- [ ] Plan", hasTasks: true, noteHandle: { name: "Plan", tags: [],
+      updated: daysAgo(1), uuid: "plan" }, openCount: null, reasons: [CANDIDATE_REASON.untagged] }]);
+    const loaded = await loadTagSuggestions(app, { candidateFinder, endpointFactory: async () => null, now: NOW });
+    expect(candidateFinder).toHaveBeenCalledWith(app, { changedSince: null, now: NOW });
+    expect(loaded.providerMissing).toBe(true);
+    const dataNote = [...app.notes.values()].find(note => note.name === SUGGESTED_ACTIONS_NOTE_NAME);
+    expect(suggestedActionsStateFromContent(dataNote.content).lastAnalyzedAt).toBe(lastAnalyzedAt);
+  });
+
+  it("measures a suggestion stored before visible size was kept, once, and leaves out an untagged note that shows nothing", async () => {
+    const ratedAt = NOW.toISOString();
+    const legacy = { contentLength: 838, hasTasks: false, openingMarkdown: "\\", ratedAt, reasons: [CANDIDATE_REASON.untagged],
+      recommendations: [{ rating: 95, tag: "work" }], status: "pending", taskCount: 0 };
+    const storedState = { tagCatalog: null, tagSuggestions: { empty: legacy, written: { ...legacy, openingMarkdown: undefined } }, version: 1 };
+    const hiddenOnly = `\\\n\n# Completed tasks<!-- {"omit":true} -->\n\n- [x] ${ "Review the plan ".repeat(30) }`;
+    const app = memoryApp([{ content: noteContentFromSuggestedActionsState(storedState), name: SUGGESTED_ACTIONS_NOTE_NAME, uuid: "data" },
+      { content: hiddenOnly, created: daysAgo(8), name: "December 18th, 2026", tags: ["daily-jots"], uuid: "empty" },
+      { content: `\\\n${ "Notes from the vendor call. ".repeat(10) }`, created: daysAgo(8), name: "Vendor call", uuid: "written" }]);
+    const suggestions = await readStoredTagSuggestions(app, { now: NOW });
+    expect(suggestions.map(suggestion => suggestion.noteUuid)).toEqual(["written"]);
+    expect(suggestions[0].contentLength).toBe(279);
+    expect(suggestions[0].openingMarkdown.startsWith("Notes from the vendor call.")).toBe(true);
+    const dataNote = app.notes.get("data");
+    const storedSuggestions = suggestedActionsStateFromContent(dataNote.content).tagSuggestions;
+    expect(storedSuggestions.empty.visibleContentLength).toBe(0);
+    app.getNoteContent.mockClear();
+    await readStoredTagSuggestions(app, { now: NOW });
+    expect(app.getNoteContent).toHaveBeenCalledTimes(1);
+  });
+
   it("stops rating as soon as new notes bring the Confident suggestions to the limit", async () => {
     const entries = Array.from({ length: CONFIDENT_SUGGESTION_LIMIT - 1 }, (_unused, index) => ({ rating: 95, uuid: `confident-${ index }` }));
     const app = appWithPendingSuggestions(entries);
     const candidateUuids = ["new-1", "new-2", "new-3"];
     candidateUuids.forEach(uuid => app.notes.set(uuid, { content: "Plans", name: uuid, tags: [], updated: NOW.toISOString(), uuid }));
-    const candidateFinder = jest.fn(async () => candidateUuids.map(uuid => ({ content: "Plans", hasTasks: false,
+    const candidateFinder = jest.fn(async () => candidateUuids.map(uuid => ({ content: "Plans", hasTasks: true,
       noteHandle: { name: uuid, tags: [], updated: NOW.toISOString(), uuid }, openCount: null, reasons: [CANDIDATE_REASON.untagged] })));
     const requester = jest.fn(async ({ questions }) => ({ answers: Object.fromEntries(Object.keys(questions).map(name => [name, { score: 10, type: "score" }])) }));
     const endpoint = DecisionsEndpoint.fromRequester(requester);

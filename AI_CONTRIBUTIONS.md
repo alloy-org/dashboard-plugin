@@ -5,6 +5,24 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Visible note size; Suggested Actions considers only changed notes once 10 suggestions wait
+
+**Model:** Claude Opus 5.5
+**Files created:**
+- `lib/util/visible-note-text.js`: host-compatible `markdownWithoutHiddenSections`, `visibleNoteText`, `visibleCharacterCount`. A section whose heading carries `{"omit":true}` (a daily jot's "Completed tasks") is hidden through the next heading of the same or higher level; footnote definitions (via `parsedRichFootnotes`), comments, images, link targets, line and inline markers, hard-break backslashes and lone `\` lines are not counted.
+- `test/visible-note-text.test.js`.
+
+**Files modified:**
+- `lib/dashboard/suggested-actions/tag-note-candidates.js`: the untagged 200-character minimum counts visible characters. `findTagNoteCandidates` takes `changedSince`; `_isOfferable` drops a note last changed at or before it, before content reads or open-count lookups.
+- `lib/dashboard/suggested-actions/suggested-actions-store.js`: state gains `lastAnalyzedAt`.
+- `lib/dashboard/suggested-actions/suggested-actions-service.js`: new `CHANGED_NOTES_ONLY_SUGGESTION_COUNT` (10). With that many suggestions waiting, the load passes `lastAnalyzedAt` as `changedSince`; a complete analysis (candidates sought, provider present, no rating error, not aborted) stores its start time. Ratings store `visibleContentLength` instead of the raw `contentLength`. The opening preview and display excerpt leave out hidden sections and `\` lines. `readStoredTagSuggestions` measures a suggestion stored without a visible size or opening once, writes it back (`_storeRemeasuredSuggestions`), and leaves out a note that qualified only as untagged, has no tasks, and shows under 200 characters (`_isVisiblyEmptyUntaggedSuggestion`).
+- `lib/plan-wizard/stack-rank/person-evidence.js`: a linked note with no visible text gives no passage.
+- `lib/util/dev-suggested-actions-seed.js`: seeds `visibleContentLength` and `openingMarkdown`.
+- `test/suggested-actions.test.js`: hidden-only jot not a candidate, `changedSince` filtering, changed-only load and `lastAnalyzedAt`, one-time remeasure of stored suggestions; two fixtures given tasks so the visible-size rule keeps them.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-26 — Suggested Actions: "No tags" callout beside the note name, six rows in a two-cell widget
 
 **Model:** Claude Opus 5.5
