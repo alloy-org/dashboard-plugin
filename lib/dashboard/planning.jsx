@@ -274,7 +274,10 @@ function generateIdeasButton(ideaRun) {
   );
 }
 
-export default function PlanningWidget({ app, gridHeightSize = 1, onOpenSettings = null, quarterlyPlans,
+// ----------------------------------------------------------------------------------------------
+// @desc Render the selected domain’s plans and adopt synchronized checkbox settings when the refresh completes.
+// @param {object} props - Planning data, display options and the serialized planToggles preference.
+export default function PlanningWidget({ app, gridHeightSize = 1, onOpenSettings = null, planToggles: synchronizedToggles, quarterlyPlans,
     taskDomainName = null, taskDomainUUID = null }) {
   const [activeTab, setActiveTab] = useState(null);
   const [wizardPlan, setWizardPlan] = useState(null);
@@ -288,6 +291,7 @@ export default function PlanningWidget({ app, gridHeightSize = 1, onOpenSettings
   const [mirroredCurrentNoteUuid, setMirroredCurrentNoteUuid] = useState(null);
   const [planEntrySettled, setPlanEntrySettled] = useState(false);
   const [planToggles, setPlanToggles] = useState(() => storedPlanToggles());
+  useEffect(() => { if (synchronizedToggles) setPlanToggles(storedPlanToggles()); }, [synchronizedToggles]);
   const ideaRun = useIdeaGenerationRun({ app, domainName: taskDomainName, domainUuid: taskDomainUUID });
   // Quarters the user has stepped away from the home pair. The home pair itself depends on how far into the
   // current quarter today is, so it is added below rather than stored.

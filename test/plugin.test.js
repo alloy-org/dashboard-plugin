@@ -135,8 +135,8 @@ describe('Dashboard Plugin', () => {
       const result = await plugin.onEmbedCall(mockApp, 'init');
 
       expect(result).toBeDefined();
-      expect(result.tasks).toBeDefined();
-      expect(Array.isArray(result.tasks)).toBe(true);
+      expect(result.settings.dashboard_elements.length).toBeGreaterThan(0);
+      expect(result.tasks).toBeUndefined();
     });
 
     // The host's callLLM and callDecisionModel replies keep their data in fields and expose it through getters, which
@@ -224,39 +224,26 @@ describe('Dashboard Plugin', () => {
       expect(result).toBeNull();
     });
 
-    it('should handle errors gracefully', async () => {
-      const brokenApp = {
-        ...mockApp,
-        settings: {},
-        getTaskDomains: async () => { throw new Error('Test error'); }
-      };
-
-      const result = await plugin.onEmbedCall(brokenApp, 'init');
-
-      expect(result).toBeDefined();
-      expect(result.tasks).toBeDefined();
-      expect(result.taskDomains).toEqual([]);
+    // ----------------------------------------------------------------------------------------------
+    // @desc Loading the layout cannot wait for even one slow host method, including a missing-layout write.
+    it("returns configuration without issuing any data reads or writes", async () => {
+      const blocked = jest.fn(() => new Promise(() => {}));
+      const app = { context: { refreshSettings: blocked }, filterNotes: blocked, getMoodRatings: blocked, getTaskDomains: blocked,
+        getTaskDomainTasks: blocked, setSetting: blocked, settings: {} };
+      const result = await plugin.onEmbedCall(app, "init");
+      expect(result).toMatchObject({ needsDomainRefresh: true, needsLayoutRepair: true, taskDomains: [] });
+      expect(blocked).not.toHaveBeenCalled();
     });
 
-    it('should soft-fail mood fetch and still return init data', async () => {
-      const flakyMoodApp = {
-        ...mockApp,
-        getMoodRatings: async () => { throw new Error('mood unavailable'); },
-      };
-
-      const result = await plugin.onEmbedCall(flakyMoodApp, 'init');
-
-      expect(result.error).toBeUndefined();
-      expect(result.moodRatings).toEqual([]);
-      expect(Array.isArray(result.tasks)).toBe(true);
-      expect(result.initFailures).toMatchObject([{ message: 'mood unavailable', source: 'init-mood' }]);
-      // The stack rides along because the embed reports these to Sentry and cannot reconstruct plugin-side frames.
-      expect(typeof result.initFailures[0].stack).toBe('string');
+    // ----------------------------------------------------------------------------------------------
+    // @desc Only synchronized planning preferences cross the bridge in a background refresh.
+    it("returns refreshed planning preferences separately from init", async () => {
+      const latest = { dashboard_project_match_scores: "scores", dashboard_quarterly_plan_toggles: "toggles", private: "secret" };
+      const app = { context: { refreshSettings: async () => latest }, settings: {} };
+      expect(await plugin.onEmbedCall(app, "refreshDashboardSettings")).toEqual({
+        dashboard_project_match_scores: "scores", dashboard_quarterly_plan_toggles: "toggles" });
     });
 
-    // Soft-fail handling covers domains/mood/tasks/plans; this asserts the outer try/catch still resolves an error
-    // envelope when something throws past those guards. Mobile hosts do not reliably reject callAmplenotePlugin, so
-    // resolving is what gets the failure to the embed's error banner (and to Sentry) rather than hanging on a spinner.
     it('should resolve an error envelope when init throws past soft-fail guards', async () => {
       const brokenApp = {
         ...mockApp,

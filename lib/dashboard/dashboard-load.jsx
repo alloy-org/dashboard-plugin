@@ -8,7 +8,11 @@ import { bridgeCallMeter } from "util/call-timing-meter";
 import { publishDeviceProfileDiagnostic } from "util/device-profile";
 import { installDashboardSentryReporting, observeEmbedCall } from "util/sentry-reporting";
 import DashboardApp from "./dashboard.jsx";
+import { beginDashboardStartup, recordStartup } from "dashboard-startup";
 import { installHostThemeRefresh } from "./host-theme";
+
+const preview = JSON.parse(document.getElementById("dashboard-preview")?.textContent || "null");
+beginDashboardStartup(preview);
 
 // Adopt the queue of any errors the loader snippet in embed-html.js recorded while this bundle was still evaluating,
 // and flush them as soon as the SDK is ready.
@@ -58,6 +62,7 @@ let app, initPromise;
 if (process.env.NODE_ENV === "development") {
   app = createBrowserDevApp();
   installHostThemeRefresh(app, { refreshImmediately: true, watchSystemTheme: true });
+  recordStartup("init requested");
   initPromise = app.init();
 } else {
   // Every widget's Amplenote API call routes through here, so this is the one place that can see a bridge call fail.
@@ -73,7 +78,8 @@ if (process.env.NODE_ENV === "development") {
   // init is deliberately not observed here: DashboardApp inspects and reports its payload, so wrapping it would
   // report the same failure twice.
   installHostThemeRefresh(app);
-  initPromise = window.callAmplenotePlugin("init");
+  recordStartup("init requested");
+  initPromise = bridgeCallMeter.measure("init", () => window.callAmplenotePlugin("init"));
 }
 
 const dashboardRoot = createRoot(document.getElementById("dashboard-root"));
