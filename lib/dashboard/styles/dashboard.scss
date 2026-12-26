@@ -328,25 +328,11 @@ $error-padding: 40px;
     }
   }
 
-  // Loading state
-  .dashboard-loading {
-    align-items: center;
+  .lazy-widget-placeholder.dashboard-widget-pending {
     color: $color-text-secondary;
-    display: flex;
-    flex-direction: column;
-    gap: $sp-lg;
-    height: 100vh;
-    justify-content: center;
-    width: 100%;
-
-    .spinner {
-      animation: spin $spinner-duration linear infinite;
-      border: $spinner-border-width solid $color-border;
-      border-radius: 50%;
-      border-top-color: $color-blue;
-      height: $spinner-size;
-      width: $spinner-size;
-    }
+    font-weight: 500;
+    opacity: 0.9;
+    padding: $sp-lg;
   }
 
   // Error state

@@ -184,7 +184,7 @@ describe('DashboardApp', () => {
 
   // ------------------------------------------------
   describe('loading state', () => {
-    it('renders a loading spinner before init resolves', async () => {
+    it('shows the grid and toolbar without starting widgets before init resolves', async () => {
       const hangingApp = new Proxy({}, {
         get(_, prop) { if (typeof prop === 'symbol') return undefined; return () => Promise.resolve(null); }
       });
@@ -192,9 +192,10 @@ describe('DashboardApp', () => {
 
       await act(async () => { root.render(createElement(DashboardApp, { app: hangingApp, initPromise })); });
 
-      expect(container.querySelector('.dashboard-loading')).not.toBeNull();
-      expect(container.querySelector('.spinner')).not.toBeNull();
-      expect(container.textContent).toContain('Loading dashboard');
+      expect(container.querySelector('.dashboard-loading')).toBeNull();
+      expect(container.querySelector('.dashboard-toolbar')).not.toBeNull();
+      expect(container.querySelector('.dashboard-grid .dashboard-widget-pending')).not.toBeNull();
+      expect(container.querySelector('.widget-planning')).toBeNull();
     });
   });
 
@@ -249,10 +250,9 @@ describe('DashboardApp', () => {
       expect(mockApp.getMoodRatings).toHaveBeenCalled();
     });
 
-    it('fetches completed tasks for each day in a Monday-Sunday week via app.getCompletedTasks', () => {
-      // useCompletedTasks fires 7 calls (one per day), and PeakHoursWidget makes
-      // one additional call for the full month, so expect at least 7 total.
-      expect(mockApp.getCompletedTasks.mock.calls.length).toBeGreaterThanOrEqual(7);
+    it('shares completed history across calendar days', () => {
+      const week = 7 * 24 * 60 * 60;
+      expect(mockApp.getCompletedTasks.mock.calls.some(([from, until]) => until - from >= week - 3600)).toBe(true);
     });
   });
 
@@ -481,7 +481,7 @@ describe('DashboardApp', () => {
       await act(async () => { personalBtn.click(); });
       await flushAsync();
 
-      // switchTaskDomain → _fetchTasksForDomain → app.getTaskDomainTasks('dom-personal')
+      // Mounted task consumers follow the new selection.
       expect(mockApp.getTaskDomainTasks).toHaveBeenCalledWith('dom-personal');
     });
   });
@@ -751,6 +751,7 @@ describe('DashboardApp', () => {
     it('loads the entire trailing week on a Monday and displays zero for an empty preceding range', async () => {
       const payload = await mockApp.init();
       payload.currentDate = '2026-03-09';
+      payload.settings.dashboard_elements = [{ widgetId: 'mood' }, { widgetId: 'victory-value' }];
       payload.weeklyVictoryValue = 999;
       const completedTasks = [
         { completedAt: new Date(2026, 2, 2, 12).getTime() / 1000, victoryValue: 100 },
@@ -764,9 +765,9 @@ describe('DashboardApp', () => {
       await mountDashboard(container, root, mockApp, Promise.resolve(payload));
       const widget = container.querySelector('.widget-victory-value');
       expect(widget.querySelector('.vv-total').textContent).toBe('18');
-      expect(mockApp.getMoodRatings).toHaveBeenCalledWith(new Date(2026, 2, 3).getTime() / 1000);
-      const dailyFetchDates = mockApp.getCompletedTasks.mock.calls.map(([from]) => dateKeyFromDateInput(from));
-      for (let day = 3; day <= 9; day++) expect(dailyFetchDates).toContain(`2026-03-${ String(day).padStart(2, '0') }`);
+      expect(mockApp.getMoodRatings).toHaveBeenCalledTimes(1);
+      expect(mockApp.getMoodRatings).toHaveBeenCalledWith(new Date(2026, 1, 23).getTime() / 1000);
+      expect(mockApp.getCompletedTasks).toHaveBeenCalledWith(new Date(2026, 2, 2).getTime() / 1000, new Date(2026, 2, 16).getTime() / 1000);
       await act(async () => { widget.querySelector('[aria-label="Previous week"]').click(); });
       await flushAsync();
       expect(widget.querySelector('.vv-total').textContent).toBe('100');
@@ -808,7 +809,7 @@ describe('DashboardApp', () => {
       await act(async () => { targetDayCell.click(); });
       await flushAsync();
 
-      expect(mockApp.getCompletedTasks.mock.calls.length).toBeGreaterThanOrEqual(callCountBeforeClick + 7);
+      expect(mockApp.getCompletedTasks.mock.calls.length).toBeGreaterThan(callCountBeforeClick);
     });
   });
 });

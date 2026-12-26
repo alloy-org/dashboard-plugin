@@ -5,6 +5,37 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Preview saved Proposed Agenda suggestions during validation
+
+**Model** GPT-6
+
+- Added read-only, versioned lookup in `lib/dashboard/proposed-agenda/proposed-agenda-archive.js` and shared working-day selection in `lib/dashboard/proposed-agenda/proposed-agenda-llm-generator.js`.
+- Updated `lib/dashboard/proposed-agenda/proposed-agenda.jsx` and `lib/dashboard/styles/proposed-agenda.scss` to show only upcoming pending titles and times while the calendar, obligations and recommendation context load. The validated result alone enables actions.
+- Added `test/proposed-agenda-preview.test.js` for slow reads, refreshed results, domain changes, date rollover, failures and exclusions. Rebuilt `build/compiled.js`.
+
+---
+
+## 2026-12-26 — Let mounted widgets load their own Dashboard data
+
+**Model** GPT-6
+
+- Separated local initialization from domain discovery, plan preferences and widget reads in `lib/dashboard-init-service.js`, `lib/plugin.js`, `lib/task-domain-service.js`, and `lib/util/browser-dev-app.js`.
+- Added `lib/hooks/use-dashboard-read.js`, `lib/hooks/use-dashboard-resources.js`, and `lib/hooks/use-planning-preferences.js` to coordinate foreground reads and deferred settings.
+- Updated `lib/dashboard/dashboard.jsx`, `lib/dashboard/planning.jsx`, `lib/dashboard/dashboard-load-task-counts.js`, `lib/dashboard/proposed-agenda/task-domain-calendar-connection.js`, `lib/util/task-domain-utility.js`, and the completed tasks, task updates and external calendar hooks to share requests and isolate slow or failed data.
+- Added `test/dashboard-progressive-load.test.js`, adapted `test/app.test.js` and `test/plugin.test.js`, and rebuilt `build/compiled.js`.
+
+---
+
+## 2026-12-26 — Render the saved grid before initialization and time Dashboard startup
+
+**Model** GPT-6
+
+- Added `lib/dashboard-startup.js` and `test/dashboard-startup.test.js` for safe layout data and early timing capture.
+- Updated `lib/plugin.js`, `lib/embed-html.js`, `lib/dashboard/dashboard-load.jsx`, `lib/dashboard/dashboard.jsx`, `lib/dashboard/styles/dashboard.scss`, and `lib/hooks/use-dashboard-work-queue.js` to display the saved shell, time the bridge and distinguish layout, visible content and maintenance.
+- Updated `test/app.test.js` for a pending initialization and rebuilt `build/compiled.js`.
+
+---
+
 ## 2026-12-26 — Visible note size; Suggested Actions considers only changed notes once 10 suggestions wait
 
 **Model:** Claude Opus 5.5

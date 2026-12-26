@@ -13,10 +13,11 @@ import { apiKeyBucketFromLlmProvider, apiKeyFromProvider, apiKeySettingFromKeyPr
 import { reportPriorCrashIfAny, stampBreadcrumbSettled, writeRenderBreadcrumb } from "crash-breadcrumb";
 import { dashboardAdminToolsAvailability } from 'dashboard-admin-tools';
 import { DashboardLoadContext, useDashboardLoadTracker, useReportWidgetLoaded, useWidgetLoadedEvent } from 'dashboard-load-tracking';
-import { countOpenTasks, fetchCompletedTaskCount, taskCountEventProps } from 'dashboard/dashboard-load-task-counts';
+import { dashboardLoadTaskCounts } from 'dashboard-load-task-counts';
 import DashboardLayoutPopup from 'dashboard-layout-popup';
 import DashboardSettingNote from "dashboard-setting-note";
 import DashboardSettingsPopup from 'dashboard-settings-popup';
+import { enableStartupLogging, initialPreview, recordStartup } from "dashboard-startup";
 import DashboardUpdateIndicator from 'dashboard-update-indicator';
 import DaySketchWidget from 'day-sketch';
 import DebugConsoleWidget from 'debug-console';
@@ -27,12 +28,12 @@ import { gridCellFocusProps, useDashboardWidgetFocus, widgetConfigForFocus } fro
 import GraveyardWidget from 'graveyard';
 import useBackgroundSwap, { BACKGROUND_FADE_ANIMATION_NAME, BACKGROUND_FADE_DURATION_MS } from 'hooks/use-background-swap';
 import useCalendarHistoryJournal from 'hooks/use-calendar-history-journal';
-import useCompletedTasks from 'hooks/use-completed-tasks';
 import useDashboardLayout from 'hooks/use-dashboard-layout';
+import useDashboardResources from "hooks/use-dashboard-resources";
 import useDashboardTaskUpdates from 'hooks/use-dashboard-task-updates';
 import useDashboardWorkQueue from 'hooks/use-dashboard-work-queue';
 import useDomainTasks from 'hooks/use-domain-tasks';
-import useExternalCalendarEvents from 'hooks/use-external-calendar-events';
+import usePlanningPreferences from "hooks/use-planning-preferences";
 import { useProjectMaintenanceQueue } from 'hooks/use-project-maintenance-queue';
 import useSuggestedActionsVisibility from 'hooks/use-suggested-actions-visibility';
 import LayoutPickerWidget, { saveLayoutWithProfile } from 'layout-picker';
@@ -49,10 +50,11 @@ import RecentNotesWidget from 'recent-notes';
 import SharedNotesWidget from 'shared-notes';
 import SuggestedActionsWidget from 'dashboard/suggested-actions/suggested-actions';
 import { componentsWithSuggestedActions, SUGGESTED_ACTIONS_WIDGET_ID, widgetIdsKeepingSuggestedActions } from 'dashboard/suggested-actions/suggested-actions-placement';
+import { refreshTaskDomains } from "task-domain-service";
 import TaskDomains from 'task-domains';
 import { backgroundSplashUrl } from 'util/background-splash-images';
-import { dateKeyFromDateInput, localMidnightFromDateInput, weekStartFromDateInput } from 'util/date-utility';
-import { logIfEnabled, setLoggingEnabled } from "util/log";
+import { dateKeyFromDateInput, localMidnightFromDateInput } from 'util/date-utility';
+import { logIfEnabled } from "util/log";
 import { snapDashboardAction } from "util/plausible";
 import { captureDashboardException, captureDashboardMessage, capturePluginFailure, logSentryStatus } from "util/sentry-reporting";
 import { WidgetSizeContext } from "widget-wrapper";
@@ -145,9 +147,22 @@ class WidgetErrorBoundary extends Component {
   }
 }
 
-function WidgetLoadReporter({ widgetId }) {
+// ----------------------------------------------------------------------------------------------
+// @desc A committed shell releases its mount permit. Its data can still be queued, failed, or ready.
+// @param {object} props - Cell contents and the Dashboard's data subscription for this widget.
+function WidgetLoadReporter({ children, pending, registerWidget, widgetId }) {
   useReportWidgetLoaded(widgetId);
-  return null;
+  useEffect(() => registerWidget(widgetId), [registerWidget, widgetId]);
+  if (pending?.error) {
+    return (
+      <div className="widget-error-fallback">
+        <WidgetLoadedEventReporter hasError widgetId={widgetId} />
+        <p>Could not load this widget’s data.</p>
+        <button className="widget-error-fallback-retry" onClick={pending.retry} type="button">Retry</button>
+      </div>
+    );
+  }
+  return pending ? <WidgetPlaceholder widgetId={widgetId} /> : children;
 }
 
 function WidgetLoadedEventReporter({ hasError = false, isReady, widgetId }) {
@@ -174,13 +189,12 @@ function createWidgetCell(widgetId, WidgetComponent, buildWidgetProps) {
     if (focusedWidgetSurfaceStyle) containerProps.className += ' grid-cell--focus-overlay-host';
     const surfaceClassName = focusedWidgetSurfaceStyle ? 'grid-cell-surface grid-cell-surface--focused' : 'grid-cell-surface';
     const widgetContents = (
-      <>
-        <WidgetLoadReporter widgetId={widgetId} />
+      <WidgetLoadReporter pending={cellProps.pendingResource} registerWidget={cellProps.registerWidget} widgetId={widgetId}>
         {loadedEventReady !== undefined || loadedEventError
           ? <WidgetLoadedEventReporter hasError={!!loadedEventError} isReady={!!loadedEventReady} widgetId={widgetId} />
           : null}
         <WidgetComponent {...buildWidgetProps(cellProps)} />
-      </>
+      </WidgetLoadReporter>
     );
     return (
       <div {...containerProps}>
@@ -231,8 +245,8 @@ const ProposedAgendaCell = createWidgetCell('proposed-agenda', ProposedAgendaWid
   app, calendarEvents: calendarEventsLoaded ? calendarEvents : null, currentDate, defaultNoteUuid: null,
   providerApiKey, providerEm, taskDomainName, taskDomainUUID, timeFormat,
 }));
-const PlanningCell = createWidgetCell('planning', PlanningWidget, ({ app, config, onOpenSettings, quarterlyPlans, taskDomainName, taskDomainUUID }) => ({
-  app, gridHeightSize: Number(config?.gridHeightSize) || 1, onOpenSettings, quarterlyPlans, taskDomainName, taskDomainUUID,
+const PlanningCell = createWidgetCell('planning', PlanningWidget, ({ app, config, onOpenSettings, planToggles, quarterlyPlans, taskDomainName, taskDomainUUID }) => ({
+  app, gridHeightSize: Number(config?.gridHeightSize) || 1, onOpenSettings, planToggles, quarterlyPlans, taskDomainName, taskDomainUUID,
 }));
 const QuickActionsCell = createWidgetCell('quick-actions', QuickActionsWidget, pickProps('app', 'onSwapBackground'));
 const QuotesCell = createWidgetCell('quotes', QuotesWidget, ({ app, config }) => ({
@@ -250,8 +264,7 @@ const GraveyardCell = createWidgetCell('graveyard', GraveyardWidget, ({ app, con
   app, gridHeightSize: Number(config?.gridHeightSize) || 1, gridWidthSize: Number(config?.gridWidthSize) || 2, taskDomainUUID,
 }));
 const VictoryValueCell = createWidgetCell('victory-value', VictoryValueWidget,
-  pickProps('app', 'completedTasksByDate', 'dailyValues', 'moodRatings', 'onReferenceDateChange', 'referenceDate',
-    'taskDomainName', 'weekFormat', 'weeklyTotal'));
+  pickProps('app', 'completedTasksByDate', 'moodRatings', 'onReferenceDateChange', 'referenceDate', 'taskDomainName', 'weekFormat'));
 const LayoutPickerCell = createWidgetCell('layout-picker', LayoutPickerWidget,
   pickProps('app', 'currentLayout', 'onLayoutApply', 'onSelectedProfileChange'));
 
@@ -295,77 +308,43 @@ function intendedWidgetIds(settingsSnapshot) {
   return layout.map(entry => entry?.widgetId).filter(widgetId => CELL_COMPONENTS[widgetId]);
 }
 
-// ------------------------------------------------------------------------------------------
-// @desc Push the plugin's initial payload into the dashboard's React state, hydrating every
-//   widget and flagging the data as freshly loaded
-// @param {Object} initialPayload - The init data resolved from the plugin, with properties:
-//   - {Object} settings - Plugin settings keyed by SETTING_KEYS (drives logging + config params)
-//   - {Array} tasks - Domain tasks consumed by initializeDomainTasks
-//   - {Array} moodRatings - Mood rating entries for the week
-//   - {Array} quarterlyPlans - Quarterly planning entries
-//   - {Array} dailyVictoryValues - Per-day victory values
-//   - {number} weeklyVictoryValue - Aggregate victory value for the week
-//   - {string} currentDate - The reference "today" for the dashboard
-//   - {string} [pluginNoteUUID] - UUID of the plugin's backing note, when available
-// @param {Object} setters - React state setters and refs used to apply the payload
-// [Claude claude-opus-4-8] Task: document and rename the applyDashboardData payload parameter
-function applyDashboardData(initialPayload, { initializeDomainTasks, setConfigParams,
-    setCurrentDate, setDailyVictoryValues, setMoodRatings, setPluginNoteUUID,
-    setQuarterlyPlans, setWeeklyVictoryValue }) {
-  setLoggingEnabled(initialPayload.settings?.[SETTING_KEYS.CONSOLE_LOGGING]);
-  logSentryStatus();
-  logIfEnabled(`[dashboard] applyDashboardData — tasks:${ initialPayload.tasks?.length ?? 0 } moodRatings: ${ initialPayload.moodRatings?.length ?? 0 }`);
-  // [Claude claude-opus-4-8] Task: surface captured device width metrics to the on-device DebugConsole
-  if (window.__dashboardViewportDiag) logIfEnabled(`[viewport] ${ JSON.stringify(window.__dashboardViewportDiag) }`);
-  initializeDomainTasks(initialPayload);
-  setMoodRatings(initialPayload.moodRatings);
-  setQuarterlyPlans(initialPayload.quarterlyPlans);
-  setConfigParams(initialPayload.settings);
-  setDailyVictoryValues(initialPayload.dailyVictoryValues);
-  setWeeklyVictoryValue(initialPayload.weeklyVictoryValue);
-  setCurrentDate(initialPayload.currentDate);
-  if (initialPayload.pluginNoteUUID) setPluginNoteUUID(initialPayload.pluginNoteUUID);
+// ----------------------------------------------------------------------------------------------
+// @desc Show the saved grid and toolbar while the bridge is starting. These placeholders do not report load
+//   success, register for mounting, or start any data reads.
+// @param {object} props - Optional snapshot of safe display fields from the host.
+function DashboardPreview({ preview }) {
+  const cells = preview?.components || DEFAULT_DASHBOARD_COMPONENTS;
+  const background = preview?.backgroundUrl || backgroundSplashUrl("large", dateKeyFromDateInput(new Date()));
+  return (
+    <div aria-busy="true" className="dashboard-outer-container" style={backgroundLayerStyle(background, preview?.backgroundMode || "cover")}>
+      <div className="dashboard-content">
+        <div className="dashboard-toolbar">
+          <span className="dashboard-configure-button">{preview?.domainName || "Dashboard"}</span>
+          <div className="dashboard-toolbar-actions">
+            <button className="dashboard-configure-button" disabled type="button">⚙️ Settings</button>
+            <button className="dashboard-configure-button" disabled type="button">☰ Layout</button>
+          </div>
+        </div>
+        <div className="dashboard-grid-shell">
+          <div className="dashboard-grid">
+            {cells.map(cell => CELL_COMPONENTS[cell.widgetId] ? (
+              <div className={gridCellClassName(cell)} data-widget-id={cell.widgetId} key={cell.widgetId}>
+                <WidgetPlaceholder widgetId={cell.widgetId} />
+              </div>
+            ) : null)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-// ------------------------------------------------------------------------------------------
-function mergeMoodRatingsByIdentity(currentRatings, fetchedRatings) {
-  const ratingsByKey = new Map();
-  for (const rating of [...(currentRatings || []), ...(fetchedRatings || [])]) {
-    if (!rating || rating.timestamp == null) continue;
-    const key = rating.uuid || `${rating.timestamp}:${rating.rating}:${rating.note || ''}`;
-    ratingsByKey.set(key, rating);
-  }
-  return Array.from(ratingsByKey.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-}
-
-// ------------------------------------------------------------------------------------------
-// @desc Load mood ratings from the first of the seven displayed days and merge them into the dashboard cache.
-// @param {Object} app - Dashboard app interface.
-// @param {Date|string} referenceDate - Last displayed date.
-// @param {Function} setMoodRatings - Setter for the shared mood history.
-async function fetchMoodRatingsForDate(app, referenceDate, setMoodRatings) {
-  const rangeStart = localMidnightFromDateInput(referenceDate);
-  rangeStart.setDate(rangeStart.getDate() - 6);
-  const fromUnixSeconds = Math.floor(rangeStart.getTime() / 1000);
-  try {
-    const ratings = await app.getMoodRatings(fromUnixSeconds);
-    if (Array.isArray(ratings)) {
-      setMoodRatings(currentRatings => mergeMoodRatingsByIdentity(currentRatings, ratings));
-    }
-  } catch (err) {
-    logIfEnabled('fetchMoodRatings: failed to load mood ratings', err);
-  }
-}
-
-// ------------------------------------------------------------------------------------------
-function applyDomainChange(onDomainChange, setDailyVictoryValues, setQuarterlyPlans, setWeeklyVictoryValue, newDomains,
-    newActiveDomain, taskData) {
-  onDomainChange(newDomains, newActiveDomain, taskData);
-  if (taskData) {
-    setDailyVictoryValues(taskData.dailyVictoryValues);
-    setWeeklyVictoryValue(taskData.weeklyVictoryValue);
-    if (taskData.quarterlyPlans) setQuarterlyPlans(taskData.quarterlyPlans);
-  }
+// ----------------------------------------------------------------------------------------------
+// @desc Label a pending cell even when its data has yet to arrive.
+// @param {object} props - Registry widget id.
+function WidgetPlaceholder({ widgetId }) {
+  const label = WIDGET_REGISTRY.find(widget => widget.widgetId === widgetId)?.name || widgetId;
+  return <div aria-busy="true" className="lazy-widget-placeholder dashboard-widget-pending">{label}</div>;
 }
 
 // ------------------------------------------------------------------------------------------
@@ -443,40 +422,37 @@ async function saveSettings(app, dashboardSettingNoteRef, setConfigParams, onSet
   onSettingsClosed();
 }
 
-function appendMoodRating(setMoodRatings, newRating) {
-  setMoodRatings(prev => [...(prev || []), newRating]);
-}
-
 // ------------------------------------------------------------------------------------------
 // @description Root dashboard component. Manages shared state and renders the widget grid.
 export default function DashboardApp({ app, initPromise }) {
+  useEffect(() => { recordStartup("layout committed"); }, []);
   const { activeTaskDomain, buildAgendaTasksByDate, initializeDomainTasks,
     onDomainChange, openTasks, taskDomains } = useDomainTasks();
   const activeTaskDomainName = taskDomains.find(domain => domain.uuid === activeTaskDomain)?.name || "All Notes";
   // Project maintenance runs only through the work queue; disabling durable work pauses it.
   const maintenanceQueued = queuedMaintenanceSelected();
-  const { completedTasksByDate, completedTasksLoaded, fetchCompletedTasks } = useCompletedTasks(app);
-
-  const { calendarEvents, calendarEventsLoaded } = useExternalCalendarEvents(app, activeTaskDomain);
-  useCalendarHistoryJournal(app, { calendarEvents, domainName: activeTaskDomainName, domainUuid: activeTaskDomain });
+  const [domainReady, setDomainReady] = useState(false);
   const [configParams, setConfigParams] = useState(null);
   const [currentDate, setCurrentDate] = useState(null);
-  const [dailyVictoryValues, setDailyVictoryValues] = useState(null);
   const [error, setError] = useState(null);
   const [focusState, setFocusState] = useState(DASHBOARD_FOCUS.DEFAULT);
-  const [moodRatings, setMoodRatings] = useState(null);
+  const [layoutSettled, setLayoutSettled] = useState(false);
   const [pluginNoteUUID, setPluginNoteUUID] = useState(null);
-  const [quarterlyPlans, setQuarterlyPlans] = useState(null);
   const [selectedDate, setSelectedDate] = useState(null);
   const [timeFormat, setTimeFormat] = useState('meridian');
   const [weekFormat, setWeekFormat] = useState('sunday');
-  const [weeklyVictoryValue, setWeeklyVictoryValue] = useState(null);
   const workQuarter = quarterFromDate(currentDate ? localMidnightFromDateInput(currentDate) : new Date());
   const workScopeKey = projectWorkScopeKey({ domainUuid: activeTaskDomain, quarter: workQuarter.quarter, year: workQuarter.year });
   const { reportLoadSettled, work } = useDashboardWorkQueue({ app, enabled: SCHEDULED_WIDGET_MOUNTING_ENABLED,
     scopeKey: workScopeKey });
   const startQueuedMaintenance = useProjectMaintenanceQueue({ domainName: activeTaskDomainName, domainUuid: activeTaskDomain,
     enabled: maintenanceQueued, quarter: workQuarter.quarter, scopeKey: workScopeKey, work, year: workQuarter.year });
+  const victoryReferenceDate = selectedDate || currentDate;
+  const { calendarEvents, calendarEventsLoaded, completedTasksByDate, moodRatings, onMoodRecorded, pendingResource, quarterlyPlans,
+    registerWidget } = useDashboardResources({ activeTaskDomain, app, currentDate, domainReady, onDomainChange,
+      referenceDate: victoryReferenceDate, taskDomains, work });
+  const planToggles = usePlanningPreferences({ app, domainUuid: activeTaskDomain, enabled: !!configParams, quarterlyPlans });
+  useCalendarHistoryJournal(app, { calendarEvents, domainName: activeTaskDomainName, domainUuid: activeTaskDomain });
   const dashboardSettingNoteRef = useRef(null);
   // What to run when the Dashboard Settings popup closes, for a widget that sent the user there and wants to resume afterwards. Held only between opening the popup and closing it.
   const settingsClosedCallbackRef = useRef(null);
@@ -488,15 +464,15 @@ export default function DashboardApp({ app, initPromise }) {
   const breadcrumbStartedAtRef = useRef(Date.now());
   const breadcrumbWriteRef = useRef(null);
   const breadcrumbStampedRef = useRef(false);
-  // The Task Domain's task counts for the load event, read once the initial payload arrives.
-  const loadTaskCountsRef = useRef(null);
-
+  // ----------------------------------------------------------------------------------------------
+  // @desc Publish local configuration, then discover missing domains and read optional display formats independently.
   useEffect(() => {
+    let active = true;
     const t0 = Date.now();
     logIfEnabled('[dashboard] awaiting init data');
     // An init call the host never settles is the failure mode the Amplenote mobile app exhibited: no data, no error,
     // an indefinite spinner, and nothing reported anywhere. This cannot repair that, but it makes it visible. It stays
-    // a warning and leaves the spinner alone because a slow device with a large account may still be loading.
+    // a warning and keeps the preview visible because a slow device with a large account may still be loading.
     const initWatchdogTimer = setTimeout(() => {
       captureDashboardMessage(`Dashboard init has not settled after ${ INIT_WATCHDOG_MILLISECONDS / 1000 }s`, {
         action: "init", level: "warning", mobile: !!deviceProfileRef.current?.mobile, source: "init-watchdog",
@@ -504,8 +480,11 @@ export default function DashboardApp({ app, initPromise }) {
       snapDashboardAction("dashboardInitStalled", { tier: deviceProfileRef.current?.tier ?? "unknown" });
     }, INIT_WATCHDOG_MILLISECONDS);
     initPromise.then(async (data) => {
+      if (!active) return;
       clearTimeout(initWatchdogTimer);
-      logIfEnabled(`[dashboard] init data received in ${ Date.now() - t0 }ms`);
+      enableStartupLogging(data?.settings?.[SETTING_KEYS.CONSOLE_LOGGING] ?? initialPreview?.logging);
+      recordStartup("init received");
+      logIfEnabled(`[dashboard] init data received in ${ Date.now() - t0 }ms (host ${ data?.hostMilliseconds ?? "unknown" }ms)`);
       // onEmbedCall resolves an error envelope instead of rejecting, because mobile hosts do not reliably deliver a
       // rejection to the embed — so this, rather than the .catch below, is where most init failures actually arrive.
       if (data?.error) {
@@ -523,11 +502,6 @@ export default function DashboardApp({ app, initPromise }) {
         return;
       }
       setPluginData(data);
-      // Branches that soft-failed still produce a usable dashboard, so they never reach the error banner. Reporting
-      // them is what turns a plugin-side log nobody reads into a per-branch failure rate we can actually watch.
-      for (const failure of Array.isArray(data.initFailures) ? data.initFailures : []) {
-        capturePluginFailure(failure, { action: failure?.source || "init", source: "init-soft-fail" });
-      }
       // Instrumentation: surface a prior OOM crash (if the last session never settled), record a
       // baseline heap sample, and — on memory-constrained devices only — persist a render
       // breadcrumb BEFORE the heavy widget grid mounts so a crash this session is detectable next
@@ -538,13 +512,25 @@ export default function DashboardApp({ app, initPromise }) {
         breadcrumbWriteRef.current = writeRenderBreadcrumb(app, { deviceProfile: deviceProfileRef.current,
           startedAt: breadcrumbStartedAtRef.current, widgetIds: intendedWidgetIds(data.settings) });
       }
-      const openTaskCount = countOpenTasks(data.tasks);
-      loadTaskCountsRef.current = fetchCompletedTaskCount(app, data.activeTaskDomain || null)
-        .then(completedTaskCount => taskCountEventProps({ completedTaskCount, openTaskCount }));
-      applyDashboardData(data, {
-        initializeDomainTasks, setConfigParams,
-        setCurrentDate, setDailyVictoryValues, setMoodRatings, setPluginNoteUUID,
-        setQuarterlyPlans, setWeeklyVictoryValue });
+      logSentryStatus();
+      if (window.__dashboardViewportDiag) logIfEnabled(`[viewport] ${ JSON.stringify(window.__dashboardViewportDiag) }`);
+      initializeDomainTasks(data);
+      setCurrentDate(data.currentDate);
+      setConfigParams(data.settings);
+      setPluginNoteUUID(data.pluginNoteUUID || null);
+      if (data.needsLayoutRepair) {
+        Promise.resolve().then(() => app.setSetting(SETTING_KEYS.DASHBOARD_COMPONENTS, JSON.stringify(data.settings[SETTING_KEYS.DASHBOARD_COMPONENTS])))
+          .catch(error => captureDashboardException(error, { action: "init", source: "layout-repair" }));
+      }
+      if (data.needsDomainRefresh) {
+        recordStartup("domain discovery started");
+        refreshTaskDomains(app).then(result => {
+          if (active) initializeDomainTasks({ activeTaskDomain: result.activeTaskDomain, taskDomains: result.domains });
+        }).catch(error => captureDashboardException(error, { action: "init", source: "init-domains" })).finally(() => {
+          if (active) setDomainReady(true);
+          recordStartup("domain discovery settled");
+        });
+      } else setDomainReady(true);
       dashboardSettingNoteRef.current = new DashboardSettingNote(app);
       const t1 = Date.now();
       logIfEnabled('[dashboard] loading DashboardSettingNote');
@@ -553,18 +539,20 @@ export default function DashboardApp({ app, initPromise }) {
       try {
         const { timeFormat: loadedTime, weekFormat: loadedWeek } = await dashboardSettingNoteRef.current.load();
         logIfEnabled(`[dashboard] DashboardSettingNote loaded in ${ Date.now() - t1 }ms`);
+        if (!active) return;
         if (loadedTime) setTimeFormat(loadedTime);
         if (loadedWeek) setWeekFormat(loadedWeek);
       } catch (settingNoteError) {
         captureDashboardException(settingNoteError, { action: "init", source: "setting-note-load" });
       }
     }).catch(err => {
+      if (!active) return;
       clearTimeout(initWatchdogTimer);
       captureDashboardException(err, { action: "init", source: "init-promise-reject" });
       snapDashboardAction("dashboardInitError", { path: "reject" });
       setError(err?.message || String(err));
     });
-    return () => clearTimeout(initWatchdogTimer);
+    return () => { active = false; clearTimeout(initWatchdogTimer); };
   }, []);
 
   // Report whether the Debug Console is available once per settings change. Logged from an effect
@@ -579,31 +567,12 @@ export default function DashboardApp({ app, initPromise }) {
     }
   }, [configParams]);
 
-  const victoryReferenceDate = selectedDate || currentDate;
-
-  const fetchMoodRatings = useCallback(
-    (referenceDate) => fetchMoodRatingsForDate(app, referenceDate, setMoodRatings), [app]
-  );
-
-  // ------------------------------------------------------------------------------------------
-  // @desc Load both calendar weeks touched by the rolling seven-day range, retaining calendar task coverage.
-  useEffect(() => {
-    if (!victoryReferenceDate) return;
-    fetchMoodRatings(victoryReferenceDate);
-    fetchCompletedTasks(victoryReferenceDate, activeTaskDomain);
-    const rangeStart = localMidnightFromDateInput(victoryReferenceDate);
-    rangeStart.setDate(rangeStart.getDate() - 6);
-    const firstWeekKey = dateKeyFromDateInput(weekStartFromDateInput(rangeStart));
-    const lastWeekKey = dateKeyFromDateInput(weekStartFromDateInput(victoryReferenceDate));
-    if (firstWeekKey !== lastWeekKey) fetchCompletedTasks(rangeStart, activeTaskDomain);
-  }, [activeTaskDomain, fetchCompletedTasks, fetchMoodRatings, victoryReferenceDate]);
-
-  const handleDomainChange = useCallback(
-    (newDomains, newActiveDomain, taskData) =>
-      applyDomainChange(onDomainChange, setDailyVictoryValues, setQuarterlyPlans, setWeeklyVictoryValue,
-        newDomains, newActiveDomain, taskData),
-    [onDomainChange]
-  );
+  // ----------------------------------------------------------------------------------------------
+  // @desc Preserve the current tasks when refreshing domain labels. Only a changed selection triggers a new read.
+  const handleDomainChange = useCallback((domains, domainUuid) => {
+    if (domainUuid === activeTaskDomain) return onDomainChange(domains, domainUuid, null);
+    initializeDomainTasks({ activeTaskDomain: domainUuid, taskDomains: domains || taskDomains });
+  }, [activeTaskDomain, initializeDomainTasks, onDomainChange, taskDomains]);
 
   const handleLayoutPersist = useCallback(
     (newRenderedWidgetIds, isReset = false, sizing = null) =>
@@ -650,10 +619,11 @@ export default function DashboardApp({ app, initPromise }) {
     [app, handleSettingsClosed]
   );
 
-  const handleMoodRecorded = useCallback(
-    (newRating) => appendMoodRating(setMoodRatings, newRating),
-    []
-  );
+  // ----------------------------------------------------------------------------------------------
+  // @desc Start recovery only when the scheduler knows the correct domain, even if every cell deferred.
+  useEffect(() => {
+    if (domainReady && layoutSettled) reportLoadSettled(startQueuedMaintenance);
+  }, [domainReady, layoutSettled, reportLoadSettled, startQueuedMaintenance]);
 
   // ------------------------------------------------------------------------------------------
   // @desc Once the dashboard reaches a clean settle, stamp the crash breadcrumb as settled so the
@@ -667,7 +637,7 @@ export default function DashboardApp({ app, initPromise }) {
   //   do not compete with the widgets' first loads. These signals precede the breadcrumb guard so its stamped-already
   //   condition cannot suppress queue startup.
   const handleDashboardSettled = useCallback(() => {
-    reportLoadSettled(startQueuedMaintenance);
+    setLayoutSettled(true);
     if (breadcrumbStampedRef.current || !breadcrumbWriteRef.current) return;
     breadcrumbStampedRef.current = true;
     logMemorySample('load-settle');
@@ -676,7 +646,7 @@ export default function DashboardApp({ app, initPromise }) {
       stampBreadcrumbSettled(app, { deviceProfile: deviceProfileRef.current, settledAt: Date.now(),
         startedAt: breadcrumbStartedAtRef.current, widgetIds: written.widgetIds });
     });
-  }, [app, reportLoadSettled, startQueuedMaintenance]);
+  }, [app]);
 
   useDashboardTaskUpdates({ activeTaskDomain, app, onDomainChange, openTasks });
 
@@ -712,13 +682,13 @@ export default function DashboardApp({ app, initPromise }) {
   const loadedEventReadyFromWidgetId = (widgetId) => {
     switch (widgetId) {
       case 'agenda': return calendarEventsLoaded;
-      case 'calendar': return completedTasksLoaded;
+      case 'calendar': return !!completedTasksByDate;
       case 'debug-console': return true;
       case 'layout-picker': return true;
       case 'mood': return moodRatings !== null;
       case 'quick-actions': return true;
       case 'quotes': return true;
-      case 'victory-value': return completedTasksLoaded && dailyVictoryValues !== null && moodRatings !== null;
+      case 'victory-value': return !!completedTasksByDate && moodRatings !== null;
       default: return undefined;
     }
   };
@@ -749,27 +719,28 @@ export default function DashboardApp({ app, initPromise }) {
         config={config}
         currentDate={currentDate}
         currentLayout={currentLayoutArray}
-        dailyValues={dailyVictoryValues}
         loadedEventReady={loadedEventReadyFromWidgetId(widgetId)}
         mountImmediately
         moodRatings={moodRatings}
         onDateSelect={setSelectedDate}
         onLayoutApply={handleLayoutPersist}
-        onMoodRecorded={handleMoodRecorded}
+        onMoodRecorded={onMoodRecorded}
         onOpenSettings={handleOpenSettings}
         onReferenceDateChange={setSelectedDate}
         onSelectedProfileChange={handleSelectedProfileChange}
         openTasks={openTasks}
         providerApiKey={providerApiKey}
         providerEm={providerEmForWidgets}
+        pendingResource={pendingResource(widgetId)}
+        planToggles={planToggles}
         quarterlyPlans={quarterlyPlans}
+        registerWidget={registerWidget}
         referenceDate={victoryReferenceDate}
         selectedDate={selectedDate}
         taskDomainName={activeTaskDomainName}
         taskDomainUUID={activeTaskDomain}
         timeFormat={timeFormat}
         weekFormat={weekFormat}
-        weeklyTotal={weeklyVictoryValue}
       />
     );
   };
@@ -781,7 +752,7 @@ export default function DashboardApp({ app, initPromise }) {
   const renderedWidgetIds = displayedComponents
     .map((config, index) => config?.widgetId || DEFAULT_DASHBOARD_COMPONENTS[index]?.widgetId)
     .filter(id => CELL_COMPONENTS[id] && id !== SUGGESTED_ACTIONS_WIDGET_ID);
-  const loadTracker = useDashboardLoadTracker(renderedWidgetIds, { eventProps: () => loadTaskCountsRef.current,
+  const loadTracker = useDashboardLoadTracker(renderedWidgetIds, { eventProps: () => dashboardLoadTaskCounts(app, { activeTaskDomain, domainReady, work }),
     onSettle: handleDashboardSettled });
 
   if (error) {
@@ -793,16 +764,7 @@ export default function DashboardApp({ app, initPromise }) {
     );
   }
 
-  if (!configParams) {
-    return (
-      <div className="dashboard-outer-container">
-        <div className="dashboard-loading">
-          <div className="spinner" />
-          <p>Loading dashboard...</p>
-        </div>
-      </div>
-    );
-  }
+  if (!configParams) return <DashboardPreview preview={initialPreview} />;
 
   const backgroundUrl = configParams?.[SETTING_KEYS.BACKGROUND_IMAGE_URL];
   const backgroundMode = configParams?.[SETTING_KEYS.BACKGROUND_IMAGE_MODE] || 'cover';
@@ -863,23 +825,14 @@ export default function DashboardApp({ app, initPromise }) {
       {focusState !== DASHBOARD_FOCUS.MEMORY_MEASUREMENT ? (
       <div className={`dashboard-content${isWidgetFocusMode ? ' dashboard-content--widget-focused' : ''}`}>
         <div className="dashboard-toolbar">
-          <TaskDomains
+          {domainReady ? <TaskDomains
             activeTaskDomain={activeTaskDomain}
             app={app}
             domains={taskDomains}
             onDomainChange={handleDomainChange}
-          />
+          /> : <span aria-busy="true">{initialPreview?.domainName || "Loading domains…"}</span>}
           <div className="dashboard-toolbar-actions">
             <DashboardUpdateIndicator app={app} />
-            {/* NODE_ENV is tested directly so the production build drops this button; see dashboard-load.jsx. */}
-            {process.env.NODE_ENV === "development" ? (
-              <button
-                className="dashboard-configure-button"
-                type="button"
-                onClick={() => window.location.assign('/calendar-suggestions')}
-                title="Dev only: run the calendar's Suggest action and see each date's suggestions and rationale"
-              >📅 Suggestions (dev)</button>
-            ) : null}
             <button
               className="dashboard-configure-button"
               type="button"
@@ -930,7 +883,6 @@ export default function DashboardApp({ app, initPromise }) {
                   completedTasksByDate={completedTasksByDate}
                   config={renderedConfig}
                   currentDate={currentDate}
-                  dailyValues={dailyVictoryValues}
                   draggingWidgetId={draggingWidgetId}
                   focusedWidgetId={focusedWidgetId}
                   focusedWidgetSurfaceStyle={focusedWidgetId === widgetId ? focusedWidgetSurfaceStyle : null}
@@ -941,14 +893,17 @@ export default function DashboardApp({ app, initPromise }) {
                   currentLayout={currentLayoutArray}
                   onLayoutApply={handleLayoutPersist}
                   onSelectedProfileChange={handleSelectedProfileChange}
-                  onMoodRecorded={handleMoodRecorded}
+                  onMoodRecorded={onMoodRecorded}
                   onOpenSettings={handleOpenSettings}
                   onReferenceDateChange={setSelectedDate}
                   onSwapBackground={swapBackground}
                   openTasks={openTasks}
                   providerApiKey={providerApiKey}
                   providerEm={providerEmForWidgets}
+                  pendingResource={pendingResource(widgetId)}
+                  planToggles={planToggles}
                   quarterlyPlans={quarterlyPlans}
+                  registerWidget={registerWidget}
                   referenceDate={victoryReferenceDate}
                   selectedDate={selectedDate}
                   suggestedActionsAddedThisSession={suggestedActionsAddedThisSession}
@@ -957,7 +912,6 @@ export default function DashboardApp({ app, initPromise }) {
                   taskDomainUUID={activeTaskDomain}
                   timeFormat={timeFormat}
                   weekFormat={weekFormat}
-                  weeklyTotal={weeklyVictoryValue}
                   widgetFocusTransform={widgetFocusTransforms[widgetId] || null}
                 />
               );
