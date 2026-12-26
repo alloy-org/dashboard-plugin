@@ -2,10 +2,10 @@
 // recently created, untagged, out-of-domain, or frequently opened notes, rated against the tags the user already
 // files recent notes under. A band under the header counts the notes and dismisses or applies every row shown, with a
 // menu beside each for every suggestion on every page once there are three or more. Each row shows a note with the tags
-// it already has, the tags that fit it as toggles, most relevant first, with the best one selected (unless applying it
+// it already has (or an amber "No tags" callout beside its name when it has none), the tags that fit it as toggles, most relevant first, with the best one selected (unless applying it
 // would create a new tag), and an Apply button; a note already filed under a tag is offered only Confident tags the user
 // already has; an applied row stays in place with an Undo until the next load. Rows are ordered by score
-// and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
+// and paged, three to a page in a one-cell widget and six in a two-cell one, with the shared pager in the footer. Under
 // each note's name its opening is rendered as markdown, clipped to two lines. Each tag carries a word for how confident
 // the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
 // with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
@@ -28,11 +28,11 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { amplenoteMarkdownRenderBlock } from "util/amplenote-markdown-render";
 import { logIfEnabled } from "util/log";
 
-// Rows on a page of a one-cell widget, and the rows each further cell of height adds: a two-cell widget shows five,
+// Rows on a page of a one-cell widget, and the rows each further cell of height adds: a two-cell widget shows six,
 // leaving the summary and footer bands their room. Should a page run taller than its cells, the list scrolls rather
 // than dropping a row.
 const SUGGESTIONS_ON_ONE_CELL_PAGE = 3;
-const SUGGESTIONS_ADDED_PER_CELL = 2;
+const SUGGESTIONS_ADDED_PER_CELL = 3;
 const DAY_MILLISECONDS = 86400000;
 // How long a dismissed row takes to collapse; it leaves the list once the collapse and the write have both finished.
 // Matches $suggested-actions-collapse-duration in the stylesheet.
@@ -156,9 +156,9 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null,
 }
 
 // ----------------------------------------------------------------------------------------------
-// @desc How many rows a page shows for the widget's height: three in one cell, and two more for each cell added.
+// @desc How many rows a page shows for the widget's height: three in one cell, and three more for each cell added.
 // @param {number|string|undefined} gridHeightSize - The cells of height the user gave the widget.
-// @returns {number} Rows on a page, such as 5 for two cells.
+// @returns {number} Rows on a page, such as 6 for two cells.
 export function suggestionsPerPage(gridHeightSize) {
   const cellCount = Math.max(1, Number(gridHeightSize) || 1);
   return SUGGESTIONS_ON_ONE_CELL_PAGE + (cellCount - 1) * SUGGESTIONS_ADDED_PER_CELL;
@@ -187,8 +187,8 @@ export function defaultSelectedTags(suggestion) {
 
 // ----------------------------------------------------------------------------------------------
 // @desc The line under a note's opening, saying why it was chosen. A note chosen as untagged (or chosen for no
-//   recorded reason) reads "No tags" when it has none (the tags it has sit beside its name), then its open tasks or,
-//   without tasks, its length, then when it was last updated. Otherwise a frequently opened note reads how often it was
+//   recorded reason) reads its open tasks or, without tasks, its length, then when it was last updated; whether it has
+//   tags is shown beside its name instead. Otherwise a frequently opened note reads how often it was
 //   opened, and a note with tasks outside every task domain reads how many.
 // @param {object} suggestion - { contentLength, hasTasks, noteTags, noteUpdatedAt, openCount, reasons, taskCount }.
 // @param {Date} [now=new Date()] - The time "today" is measured from.
@@ -201,7 +201,7 @@ export function suggestionMetaText(suggestion, now = new Date()) {
     if (reasons.includes(CANDIDATE_REASON.frequentlyOpened)) return `Opened ${ suggestion.openCount ?? "50+" } times in 3 months`;
     if (reasons.includes(CANDIDATE_REASON.outsideTaskDomain)) return `${ tasksText || "Tasks" } outside your task domains`;
   }
-  const parts = (suggestion.noteTags || []).length ? [] : ["No tags"];
+  const parts = [];
   if (tasksText) parts.push(tasksText);
   else if (suggestion.contentLength > 0) parts.push(`${ suggestion.contentLength.toLocaleString() } characters`);
   const updatedText = _updatedText(suggestion.noteUpdatedAt, now);
@@ -462,6 +462,23 @@ function NoteOpening({ excerpt, openingMarkdown }) {
 }
 
 // ----------------------------------------------------------------------------------------------
+// @desc The callout beside the name of a note that has no tags: a tag outline and "No tags" on an amber, dashed badge,
+//   so the reason the note was chosen reads at a glance.
+// @returns {JSX.Element} The badge.
+function NoTagsCallout() {
+  return (
+    <span className="suggested-actions-no-tags-callout">
+      <svg aria-hidden="true" className="suggested-actions-no-tags-icon" fill="none" height="13" stroke="currentColor" strokeLinejoin="round"
+        strokeWidth="2.2" viewBox="0 0 24 24" width="13">
+        <path d="M3 12.6V4a1 1 0 0 1 1-1h8.6a1 1 0 0 1 .7.3l7.4 7.4a1 1 0 0 1 0 1.4l-8.6 8.6a1 1 0 0 1-1.4 0l-7.4-7.4a1 1 0 0 1-.3-.7z" />
+        <circle cx="7.5" cy="7.5" fill="currentColor" r="1.4" stroke="none" />
+      </svg>
+      No tags
+    </span>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
 // @desc One note's suggestion: the note's name with the tags it has, its opening and a summary line, its recommended tags as toggles, Apply,
 //   and Dismiss. The Apply button names only how many tags it applies; with every tag unselected it becomes a Dismiss
 //   button that does what the × does. Once applied, the row becomes a confirmation with Undo and a bar counting down
@@ -527,7 +544,7 @@ function TagSuggestionRow({ app, noteState, onApply, onCountdownElapsed, onDismi
         <div className="suggested-actions-note-heading">
           <button className="suggested-actions-note-link" onClick={() => app.navigate(`https://www.amplenote.com/notes/${ noteUuid }`)}
             title={`Open "${ noteName }"`} type="button">{noteName}</button>
-          {noteTags.map(tag => <code className="suggested-actions-note-tag" key={tag}>{tag}</code>)}
+          {noteTags.length ? noteTags.map(tag => <code className="suggested-actions-note-tag" key={tag}>{tag}</code>) : <NoTagsCallout />}
         </div>
         <NoteOpening excerpt={excerpt} openingMarkdown={openingMarkdown} />
         <p className="suggested-actions-meta">{suggestionMetaText(suggestion)}</p>

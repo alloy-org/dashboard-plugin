@@ -293,14 +293,14 @@ describe("SuggestedActionsWidget", () => {
     await settle();
   });
 
-  it("shows five rows on a page when the widget is two cells tall", async () => {
+  it("shows six rows on a page when the widget is two cells tall", async () => {
     const app = appWithStoredSuggestions(8);
     const tallWidget = createElement(WidgetSizeContext.Provider, { value: { gridHeightSize: 2, gridWidthSize: 4 } },
       createElement(SuggestedActionsWidget, { app }));
     await act(async () => { root.render(tallWidget); });
     await settle();
-    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(5);
-    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–5 of 8");
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(6);
+    expect(container.querySelector(".suggested-actions-page-range").textContent).toBe("1–6 of 8");
     // Applying a row ends the load this bundle shares, so the next test loads its own suggestions.
     await act(async () => { container.querySelector(".suggested-actions-apply-button").click(); });
     await settle();
@@ -344,9 +344,9 @@ describe("SuggestedActionsWidget", () => {
     const now = new Date(2026, 11, 23, 12);
     const monday = new Date(2026, 11, 21, 9).toISOString();
     const untagged = { noteTags: [], noteUpdatedAt: now.toISOString(), reasons: ["untagged"], taskCount: 6 };
-    expect(suggestionMetaText(untagged, now)).toBe("No tags · 6 tasks · updated today");
+    expect(suggestionMetaText(untagged, now)).toBe("6 tasks · updated today");
     expect(suggestionMetaText({ ...untagged, contentLength: 410, noteUpdatedAt: monday, taskCount: 0 }, now))
-      .toBe("No tags · 410 characters · updated Monday");
+      .toBe("410 characters · updated Monday");
     expect(suggestionMetaText({ noteTags: ["daily-jots"], noteUpdatedAt: monday, reasons: ["untagged"], taskCount: 1 }, now))
       .toBe("1 task · updated Monday");
     expect(suggestionMetaText({ noteTags: ["alloy"], openCount: 52, reasons: ["frequently-opened"], taskCount: 0 }, now))
@@ -422,10 +422,10 @@ describe("tag chips", () => {
     expect(tagBadgeDetails({ noteCount: 2, rating: 64, tag: "health" })).toMatchObject({ badgeText: "Maybe?", usageText: "" });
   });
 
-  it("names the confidence by rating, and pages three rows in one cell and five in two", () => {
+  it("names the confidence by rating, and pages three rows in one cell and six in two", () => {
     expect([100, 90, 89, 70, 69, 40].map(confidenceLabel)).toEqual(["Confident", "Confident", "Prospective", "Prospective", "Maybe?",
       "Maybe?"]);
-    expect([undefined, 1, 2, "2", 3].map(suggestionsPerPage)).toEqual([3, 3, 5, 5, 7]);
+    expect([undefined, 1, 2, "2", 3].map(suggestionsPerPage)).toEqual([3, 3, 6, 6, 9]);
   });
 
   it("labels relevance in words, and colors it from pale yellow to deep green", () => {

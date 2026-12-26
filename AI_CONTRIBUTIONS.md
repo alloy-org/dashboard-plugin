@@ -5,6 +5,16 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-26 — Suggested Actions: "No tags" callout beside the note name, six rows in a two-cell widget
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: new `NoTagsCallout`, an amber dashed badge with a tag icon shown beside the name of a note with no tags. `suggestionMetaText` no longer starts with "No tags". `SUGGESTIONS_ADDED_PER_CELL` goes from 2 to 3, so a two-cell widget pages six rows.
+- `lib/dashboard/styles/suggested-actions.scss`: `.suggested-actions-no-tags-callout` and its icon.
+- `test/suggested-actions-widget.test.js`: meta text without "No tags"; rows per page 3/6/9.
+
+---
+
 ## 2026-12-26 — Suggested Actions: never offer tags to the most recent daily-jots note
 
 **Model:** Claude Opus 5.5

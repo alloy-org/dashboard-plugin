@@ -1,6 +1,6 @@
 // Suggested Actions widget: the header every widget shares, a tinted band with the count, Refresh, and the bulk Dismiss
 // and Apply links with their all-pages menus, a paged list of notes on alternating fills, and a footer band holding the
-// shown range and the pager. Each row holds the note (name with the tags it has, its opening rendered from markdown and
+// shown range and the pager. Each row holds the note (name with the tags it has or an amber "No tags" callout, its opening rendered from markdown and
 // clipped to one line, summary line), its recommended tags as monospace toggle chips with a relevance-colored
 // confidence badge and, for a well-used tag, a usage line beneath, an Apply button (outlined when the tag is only a
 // best guess, and a neutral Dismiss when no tag is selected), and a dismiss ×. The row lays out by the widget's own width: one line of
@@ -289,6 +289,29 @@ $suggested-actions-collapse-duration: 280ms;
     font-size: $smaller-font-size;
     padding: 1px 6px;
     white-space: nowrap;
+  }
+
+  // Beside the name of a note with no tags, so the gap it was chosen to fill stands out from the row.
+  .suggested-actions-no-tags-callout {
+    align-items: center;
+    align-self: center;
+    background: color-mix(in srgb, $color-bg-warning 55%, $color-bg-card);
+    border: 1px dashed color-mix(in srgb, $color-warning 70%, $color-text);
+    border-radius: $radius-sm;
+    color: $color-text;
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: $smaller-font-size;
+    font-weight: 700;
+    gap: 4px;
+    line-height: 1.2;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-no-tags-icon {
+    color: color-mix(in srgb, $color-warning 70%, $color-text);
+    flex-shrink: 0;
   }
 
   // The note's opening, rendered from its markdown and clamped to one line, ending in an ellipsis where the text
