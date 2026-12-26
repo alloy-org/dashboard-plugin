@@ -500,4 +500,26 @@ describe("day-aware agenda rows", () => {
       { hidePastBeforeMinutes: 14 * 60, hidePastOnMidnightSeconds: mondayMidnight });
     expect(rows.map(row => row.title)).toEqual(["Tuesday budget"]);
   });
+
+  // After scheduling a proposal and refreshing, the restored proposal and the task it created both arrive; only the
+  // task's obligation row should render.
+  it("leaves out a proposal that is already on the calendar as a task obligation", () => {
+    const createdTaskObligation = { source: "task", startMinutes: 9 * 60, targetMidnightSeconds: mondayMidnight,
+      taskUuid: "created-task", title: "Monday  budget" };
+    const reusedTaskProposal = { ...mondayRow, startMinutes: 11 * 60, taskUuid: "existing-task", title: "Renamed" };
+    const reusedTaskObligation = { source: "task", startMinutes: 13 * 60, targetMidnightSeconds: mondayMidnight,
+      taskUuid: "existing-task", title: "Existing task" };
+    const rows = mergedAgendaRows([createdTaskObligation, reusedTaskObligation], [mondayRow, reusedTaskProposal, tuesdayRow],
+      new Set());
+    const renderedTitles = rows.map(row => row.title);
+    expect(renderedTitles).toEqual(["Monday  budget", "Existing task", "Tuesday budget"]);
+  });
+
+  // A calendar event that happens to share a proposal's title is not the task the proposal would create.
+  it("keeps a proposal whose title matches only a calendar event", () => {
+    const sameTitleEvent = { source: "event", startMinutes: 8 * 60, targetMidnightSeconds: mondayMidnight,
+      title: "Monday budget" };
+    const rows = mergedAgendaRows([sameTitleEvent], [mondayRow], new Set());
+    expect(rows).toHaveLength(2);
+  });
 });
