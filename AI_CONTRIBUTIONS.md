@@ -5,6 +5,31 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-25 — Proposed Agenda: December 2026 default models; footer acts only on visible suggestions
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/constants/llm-providers.js`: `PROVIDER_DEFAULT_MODEL` now `claude-opus-5-6`, `claude-sonnet-5-6`, `deepseek-v4-pro`, `gemini-4-carbon`, `grok-4.7`, `gpt-6.2-astra`; `PROVIDER_FAST_MODEL` uses `claude-haiku-5-5` and `gpt-6.2-sol`; the new IDs are added to the per-provider token-limit tables, which `providerFromModel` needs to find them.
+- `lib/dashboard/proposed-agenda/proposed-agenda.jsx`: `_visiblePendingProposals` counts only proposals shown as rows and not yet scheduled, so suggestions hidden for having started earlier today are no longer counted. Schedule all and Dismiss all act on that list and only appear when it is non-empty. Otherwise a Generate suggestions button (`onGenerateSuggestions`) calls `runGeneration({ forceRegenerate: true })`.
+- `lib/dashboard/proposed-agenda/proposed-agenda-llm-generator.js`: removed the now-unused `pendingCount`.
+- `lib/dashboard/styles/proposed-agenda.scss`: `.proposed-agenda-generate-suggestions` styled like Schedule all.
+- `test/proposed-agenda-widget-range.test.js`: Generate-suggestions footer test. The window was pinned to 2026-12-07, which is now in the past, so it is now computed relative to today, three to four weeks ahead, clear of the fixture tasks.
+- `test/fast-model-selection.test.js`: new fast/audit model IDs.
+- `build/compiled.js`: rebuilt.
+
+---
+
+## 2026-12-25 — Suggested Actions: applied rows count down five seconds, then collapse
+
+**Model:** Claude Opus 5.5
+**Files modified:**
+- `lib/dashboard/suggested-actions/suggested-actions.jsx`: `APPLIED_ROW_COUNTDOWN_MILLISECONDS` (5000); new `retiring`/`retired` note statuses; `usePausableCountdown` hook (keeps the time left across pauses, restarts when the row is applied again after a failed undo); an applied row shows a countdown bar, pauses on hover or focus, then `retireAppliedSuggestion` collapses it like a dismissed row and drops it from the list so later rows move up.
+- `lib/dashboard/styles/suggested-actions.scss`: `.suggested-actions-countdown-bar`, a 3px success-colored bar along the applied row's bottom edge shrinking via `scaleX`, paused with `--paused`.
+- `test/suggested-actions-widget.test.js`: fake-timer test for the countdown, hover pause, and collapse.
+- `build/compiled.js`: rebuilt.
+
+---
+
 ## 2026-12-25 — Suggested Actions: Confident limit, tier-first ordering, Confident-only tags for tagged notes
 
 **Model:** Claude Opus 5.5

@@ -72,10 +72,33 @@ async function renderWidget(props = {}, appOverrides = {}, extraSettings = {}) {
   return { app, container, rerender };
 }
 
-// A three-weekday window starting on a pinned Monday, well clear of "today" so nothing is filtered as past.
+// ----------------------------------------------------------------------------------------------
+// @desc The Monday three to four weeks after today, at 8 AM, so a window starting there is never filtered as past
+//   however far the calendar has moved, and holds none of the fixture tasks, which start within two weeks or after
+//   sixty days.
+// @returns {Date}
+function futureMonday() {
+  const monday = new Date();
+  monday.setHours(8, 0, 0, 0);
+  const daysUntilNextMonday = ((8 - monday.getDay()) % 7) || 7;
+  monday.setDate(monday.getDate() + daysUntilNextMonday + 14);
+  return monday;
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc A local YYYY-MM-DD key, as the dated agenda note names use.
+// @param {Date} date
+// @returns {string}
+function localDateKey(date) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${ date.getFullYear() }-${ month }-${ day }`;
+}
+
+// A three-weekday window starting on a future Monday, well clear of "today" so nothing is filtered as past.
 // The widget clamps only today's rows, so a wholly future window renders every proposal the model returns.
 function futureWeekdayWindow() {
-  const monday = new Date(2026, 11, 7, 8, 0, 0); // 2026-12-07 is a Monday
+  const monday = futureMonday();
   return { endAt: Math.floor(monday.getTime() / 1000) + 2 * SECONDS_PER_DAY,
     startAt: Math.floor(monday.getTime() / 1000) };
 }
@@ -103,7 +126,9 @@ describe("ProposedAgendaWidget date range", () => {
   // @desc A failed date change preserves the malformed note identity through the widget's error state.
   it("offers the source note after a date change encounters invalid guide JSON", async () => {
     const { app, container } = await renderWidget({ dateRange: futureWeekdayWindow(), taskDomainName: "Work", taskDomainUUID: "dom-work" });
-    const note = { name: "Work Mission Builder Vision Guide 2026", uuid: "broken-guide" };
+    const nextDay = futureMonday();
+    nextDay.setDate(nextDay.getDate() + 1);
+    const note = { name: `Work Mission Builder Vision Guide ${ nextDay.getFullYear() }`, uuid: "broken-guide" };
     app.filterNotes.mockResolvedValue([note]);
     app.findNote.mockImplementation(async query => query.uuid === note.uuid ? note : null);
     app.getNoteContent.mockResolvedValue("# Guide metadata\n\n```json\n{broken}\n```");
@@ -171,7 +196,10 @@ describe("ProposedAgendaWidget date range", () => {
     app.insertTask.mockClear();
     await act(async () => container.querySelector(".proposed-agenda-approve").click());
     const names = app.createNote.mock.calls.map(([name]) => name);
-    expect(names).toEqual(["Proposed Agenda 2026-12-07 Work", "Proposed Agenda 2026-12-08 Work", "Proposed Agenda 2026-12-09 Work"]);
+    const monday = futureMonday();
+    const windowDays = [0, 1, 2].map(offset => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset));
+    const expectedNames = windowDays.map(day => `Proposed Agenda ${ localDateKey(day) } Work`);
+    expect(names).toEqual(expectedNames);
     expect(app.insertTask).toHaveBeenCalledTimes(3);
     expect(app.updateTask).not.toHaveBeenCalled();
     expect(app.navigate).toHaveBeenCalledWith("https://www.amplenote.com/notes/archive-note");
@@ -207,6 +235,26 @@ describe("ProposedAgendaWidget date range", () => {
     const durations = [...container.querySelectorAll(".proposed-agenda-add-duration")].map(node => node.textContent);
     expect(durations).toEqual(["60m duration", "60m duration", "60m duration"]);
     expect(container.querySelector(".proposed-agenda-pending").textContent).toBe("3 suggestions unscheduled · 3 on the agenda");
+  });
+
+  // ----------------------------------------------------------------------------------------------
+  // @desc With no suggestion left on screen, the footer stops offering to schedule or dismiss suggestions the user cannot
+  //   see, and instead offers to generate new ones, which plans the agenda afresh.
+  it("offers to generate suggestions in place of Schedule all once no suggestion is visible", async () => {
+    proposeDistinctTaskPerDay();
+    const monday = futureMonday();
+    const meetingStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate(), 15, 45);
+    const meeting = { end: new Date(meetingStart.getTime() + 30 * 60 * 1000), start: meetingStart, title: "FDAT" };
+    const { container } = await renderWidget({ calendarEvents: [meeting], dateRange: futureWeekdayWindow() });
+    expect(container.querySelector(".proposed-agenda-schedule-all")).not.toBeNull();
+    await act(async () => container.querySelector(".proposed-agenda-dismiss-all").click());
+    expect(container.querySelector(".proposed-agenda-pending").textContent).toBe("1 on the day");
+    expect(container.querySelector(".proposed-agenda-schedule-all")).toBeNull();
+    expect(container.querySelector(".proposed-agenda-dismiss-all")).toBeNull();
+    const callsBeforeGenerating = llmMock.mock.calls.length;
+    await act(async () => container.querySelector(".proposed-agenda-generate-suggestions").click());
+    expect(llmMock.mock.calls.length).toBeGreaterThan(callsBeforeGenerating);
+    expect(container.querySelector(".proposed-agenda-schedule-all")).not.toBeNull();
   });
 
   // The window's bounds may arrive as a fresh object literal on every render; an unchanged window must not

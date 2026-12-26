@@ -18,7 +18,7 @@ describe("fastModelOptions", () => {
   it("uses the dashboard's own configured provider when no Gemini key is stored", () => {
     const settings = { [SETTING_KEYS.LLM_API_KEY_ANTHROPIC]: "anthropic-key",
       [SETTING_KEYS.LLM_API_KEY_OPENAI]: "openai-key", [SETTING_KEYS.LLM_PROVIDER_MODEL]: "anthropic-sonnet" };
-    expect(fastModelOptions(settings)).toEqual({ aiModel: "claude-haiku-4-5", apiKey: "anthropic-key",
+    expect(fastModelOptions(settings)).toEqual({ aiModel: "claude-haiku-5-5", apiKey: "anthropic-key",
       providerEm: "anthropic", reasoningEffort: null });
   });
 
@@ -41,7 +41,7 @@ describe("fastModelOptions", () => {
   // with its reasoning capped. Left uncapped it spent the whole sixty seconds deliberating and returned nothing.
   it("caps the reasoning budget when OpenAI's fast tier is a reasoning model", () => {
     const settings = { [SETTING_KEYS.LLM_API_KEY_OPENAI]: "openai-key", [SETTING_KEYS.LLM_PROVIDER_MODEL]: "openai" };
-    expect(fastModelOptions(settings)).toEqual({ aiModel: "gpt-5.6", apiKey: "openai-key", providerEm: "openai",
+    expect(fastModelOptions(settings)).toEqual({ aiModel: "gpt-6.2-sol", apiKey: "openai-key", providerEm: "openai",
       reasoningEffort: "low" });
   });
 });
@@ -105,11 +105,11 @@ describe("lightLlmOptions", () => {
 });
 
 describe("auditLlmOptions", () => {
-  it("asks gpt-5.6 at its default reasoning, directly only with an OpenAI key", () => {
+  it("asks the default OpenAI model at its default reasoning, directly only with an OpenAI key", () => {
     const settings = { [SETTING_KEYS.LLM_API_KEY_GEMINI]: "gemini-key", [SETTING_KEYS.LLM_API_KEY_OPENAI]: "openai-key" };
-    expect(auditLlmOptions(settings)).toEqual({ aiModel: "gpt-5.6", amplenoteAiModel: "gpt-5.6", apiKey: "openai-key",
+    expect(auditLlmOptions(settings)).toEqual({ aiModel: "gpt-6.2-astra", amplenoteAiModel: "gpt-6.2-astra", apiKey: "openai-key",
       jsonResponse: true, timeoutSeconds: AUDIT_LLM_TIMEOUT_SECONDS });
-    expect(auditLlmOptions({ [SETTING_KEYS.LLM_API_KEY_GEMINI]: "gemini-key" })).toEqual({ amplenoteAiModel: "gpt-5.6",
+    expect(auditLlmOptions({ [SETTING_KEYS.LLM_API_KEY_GEMINI]: "gemini-key" })).toEqual({ amplenoteAiModel: "gpt-6.2-astra",
       jsonResponse: true, timeoutSeconds: AUDIT_LLM_TIMEOUT_SECONDS });
   });
 });

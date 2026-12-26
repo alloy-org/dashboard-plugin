@@ -5,7 +5,8 @@
 // confidence badge and, for a well-used tag, a usage line beneath, an Apply button (outlined when the tag is only a
 // best guess, and a neutral Dismiss when no tag is selected), and a dismiss ×. The row lays out by the widget's own width: one line of
 // four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
-// A dismissed row fades and collapses to nothing before it leaves the list.
+// A dismissed row fades and collapses to nothing before it leaves the list; an applied row first shows a bar along its
+// bottom edge counting down to the same collapse.
 // Fills come from the host palette, so each theme bands the widget in its own colors.
 
 @use 'theme-tokens' as *;
@@ -564,6 +565,31 @@ $suggested-actions-collapse-duration: 280ms;
     grid-template-columns: auto minmax(0, 1fr) auto;
     padding-bottom: $sp-lg;
     padding-top: $sp-lg;
+    position: relative;
+  }
+
+  // Along the bottom edge of an applied row, a bar shrinking from full width to nothing over the time before the row
+  // collapses; its duration is set inline from the widget's constant. It holds while the row is hovered or focused.
+  .suggested-actions-countdown-bar {
+    animation-fill-mode: forwards;
+    animation-name: suggested-actions-countdown-shrink;
+    animation-timing-function: linear;
+    background: $color-success;
+    bottom: 0;
+    height: 3px;
+    left: 0;
+    position: absolute;
+    right: 0;
+    transform-origin: left center;
+
+    &.suggested-actions-countdown-bar--paused {
+      animation-play-state: paused;
+    }
+
+    @keyframes suggested-actions-countdown-shrink {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
   }
 
   .suggested-actions-applied-mark {

@@ -1,6 +1,6 @@
 // Tests for the Suggested Actions widget: a stored suggestion is shown with its best tag selected, applied, and undone;
 // rows are paged three to a page in one cell and five in two, with Dismiss-all and Apply-all for the page shown and a
-// menu for every page; a dismissed row collapses before it leaves, and dismissing or applying appends to the decision log; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
+// menu for every page; a dismissed row collapses before it leaves, an applied row counts down five seconds (paused on hover) before it does, and dismissing or applying appends to the decision log; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
 // least seven suggestions. While loading it says it is exploring untagged notes; a widget just added that finds nothing
 // says when it will show; and the visibility hook shows a widget the user adds during the visit.
 import { jest } from "@jest/globals";
@@ -13,7 +13,7 @@ import { WidgetSizeContext } from "dashboard/widget-wrapper";
 import { DEV_MINIMUM_TAG_SUGGESTIONS, seedDevTagSuggestions } from "util/dev-suggested-actions-seed";
 import { SUGGESTION_DECISION_LOG_NOTE_NAME } from "dashboard/suggested-actions/suggestion-decision-log";
 
-const { confidenceLabel, default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, ROW_COLLAPSE_MILLISECONDS,
+const { APPLIED_ROW_COUNTDOWN_MILLISECONDS, confidenceLabel, default: SuggestedActionsWidget, defaultSelectedTags, relevanceBadgeColors, relevanceLabel, ROW_COLLAPSE_MILLISECONDS,
   suggestionMetaText, suggestionsPerPage, tagBadgeDetails, tagChipTitle } = await import("dashboard/suggested-actions/suggested-actions");
 const { pagerEntries } = await import("dashboard/widget-pager");
 const { default: useSuggestedActionsVisibility } = await import("hooks/use-suggested-actions-visibility");
@@ -192,6 +192,35 @@ describe("SuggestedActionsWidget", () => {
     expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(1);
     const logContent = await app.getNoteContent({ uuid: "decisions" });
     expect(logContent).toMatch(/^- \d{4}-\d{2}-\d{2} rejected note-1 work\/acme health$/m);
+  });
+
+  it("counts an applied row down for five seconds, pausing while hovered, then collapses it out of the list", async () => {
+    const app = appWithStoredSuggestions(2);
+    await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
+    await settle();
+    const firstRow = container.querySelector(".suggested-actions-item");
+    jest.useFakeTimers();
+    try {
+      await act(async () => { firstRow.querySelector(".suggested-actions-apply-button").click(); });
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      expect(firstRow.querySelector(".suggested-actions-countdown-bar").style.animationDuration).toBe(`${ APPLIED_ROW_COUNTDOWN_MILLISECONDS }ms`);
+      await act(async () => { await jest.advanceTimersByTimeAsync(APPLIED_ROW_COUNTDOWN_MILLISECONDS - 1000); });
+      await act(async () => { firstRow.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })); });
+      expect(firstRow.querySelector(".suggested-actions-countdown-bar--paused")).not.toBeNull();
+      await act(async () => { await jest.advanceTimersByTimeAsync(APPLIED_ROW_COUNTDOWN_MILLISECONDS * 2); });
+      expect(firstRow.classList.contains("suggested-actions-item--collapsing")).toBe(false);
+      await act(async () => { firstRow.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); });
+      await act(async () => { await jest.advanceTimersByTimeAsync(999); });
+      expect(firstRow.classList.contains("suggested-actions-item--collapsing")).toBe(false);
+      await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+      expect(firstRow.classList.contains("suggested-actions-item--collapsing")).toBe(true);
+      expect(firstRow.querySelector(".suggested-actions-countdown-bar")).toBeNull();
+      await act(async () => { await jest.advanceTimersByTimeAsync(ROW_COLLAPSE_MILLISECONDS); });
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(container.querySelectorAll(".suggested-actions-item")).toHaveLength(1);
+    expect(container.querySelector(".suggested-actions-item--applied")).toBeNull();
   });
 
   it("turns Apply into Dismiss when every tag on a row is unselected, and dismisses the row from it", async () => {

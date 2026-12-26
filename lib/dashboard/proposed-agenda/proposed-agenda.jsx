@@ -10,7 +10,7 @@ import NoConfigUpsell from "dashboard/no-config-upsell";
 import { pluginSettings, updatePluginSetting } from "plugin-data";
 import { PROPOSED_TASK_STATUS, saveAgendaReplacement } from "dashboard/proposed-agenda/proposed-agenda-archive";
 import ProposedAgendaDateControl from "dashboard/proposed-agenda/proposed-agenda-date-control";
-import { activityKey, approveAllProposed, mergedAgendaRows, pendingCount, recordProposedRowStatuses,
+import { activityKey, approveAllProposed, mergedAgendaRows, recordProposedRowStatuses,
   runProposedAgendaGeneration, scheduleProposedRow } from "dashboard/proposed-agenda/proposed-agenda-llm-generator";
 import ProposedAgendaMessage from "dashboard/proposed-agenda/proposed-agenda-message";
 import { populateAgendaNote, prepareAgendaNote } from "dashboard/proposed-agenda/proposed-agenda-note";
@@ -60,6 +60,22 @@ const NO_CONFIG_FEATURES = [
 // @returns {string}
 function _modelName(providerEm) {
   return PROVIDER_DEFAULT_MODEL[providerEm] || providerEm || "default model";
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc The proposals the user can still act on: those shown as agenda rows that have not been scheduled. Rows
+//   already exclude dismissed proposals and, on today, proposals whose start time has passed, so a suggestion the
+//   user cannot see is never counted or scheduled by the footer's bulk actions.
+// @param {Array<object>} proposed - Every proposed activity held in widget state.
+// @param {Array<object>} rows - mergedAgendaRows output currently on screen.
+// @param {Set<string>} scheduledKeys - Keys of proposals already scheduled.
+// @returns {Array<object>} Proposed activities, in their original shape, that are visible and still unscheduled.
+function _visiblePendingProposals(proposed, rows, scheduledKeys) {
+  const visibleProposalRows = rows.filter(row => !row.isObligation);
+  const visibleKeys = new Set(visibleProposalRows.map(activityKey));
+  const pendingProposals = proposed.filter(activity => visibleKeys.has(activityKey(activity))
+    && !scheduledKeys.has(activityKey(activity)));
+  return pendingProposals;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -289,7 +305,8 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
   // unchanged) still re-triggers generation, letting the widget recover from the no-provider state.
   // ------------------------------------------------------------------------------------------
   // @desc Generate the selected day and discard stale responses after another date or provider is chosen.
-  const runGeneration = useCallback(() => {
+  // @param {object} [options] - { forceRegenerate }: true plans the day afresh instead of reading its cached agenda.
+  const runGeneration = useCallback(({ forceRegenerate = false } = {}) => {
     const generation = ++generationRef.current;
     const setters = { setApproving, setAttribution, setDateLabel, setDismissedKeys, setError, setIsFutureDay,
       setLoading, setObligations, setProjectNotice, setProposed, setRecordDomainName, setRecordDomainUuid,
@@ -300,7 +317,7 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
     pendingGenerationRanRef.current = calendarPending;
     return runProposedAgendaGeneration(app, { calendarEvents: calendarPending ? [] : calendarEvents, calendarPending,
       currentDate, dateRange, domainName: taskDomainName, domainUuid: taskDomainUUID, explicitDate: selectedDate,
-      isCurrentGeneration: () => generation === generationRef.current, priorityKey,
+      forceRegenerate, isCurrentGeneration: () => generation === generationRef.current, priorityKey,
       providerEm: modelProviderEm, rankingPreparer: rankingPreparerRef.current, refining, ...guardedSetters }).catch(error => {
       guardedSetters.setError(_agendaErrorState(error));
       guardedSetters.setProposed([]);
@@ -362,12 +379,22 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
   }, [app, dismissedKeys, isFutureDay, llmDateRecord, obligations, priorityKey, proposed, recordDomainName,
     recordDomainUuid, recordProviderEm, reserveTasks]);
 
-  const onDismissAll = useCallback(() => {
-    const dismissing = proposed.filter(a => !scheduledKeys.has(activityKey(a)));
-    const dismissingKeys = dismissing.map(activityKey);
+  // ------------------------------------------------------------------------------------------
+  // @desc Dismiss every suggestion still visible and unscheduled; elapsed suggestions hidden from today stay untouched.
+  // @param {Array<object>} visiblePendingProposals - _visiblePendingProposals output for the rows on screen.
+  const onDismissAll = useCallback(visiblePendingProposals => {
+    const dismissingKeys = visiblePendingProposals.map(activityKey);
     setDismissedKeys(previous => new Set([...previous, ...dismissingKeys]));
-    recordProposedRowStatuses(app, llmDateRecord, dismissing, PROPOSED_TASK_STATUS.DISMISSED);
-  }, [app, llmDateRecord, proposed, scheduledKeys]);
+    recordProposedRowStatuses(app, llmDateRecord, visiblePendingProposals, PROPOSED_TASK_STATUS.DISMISSED);
+  }, [app, llmDateRecord]);
+
+  // ------------------------------------------------------------------------------------------
+  // @desc Plan the day afresh when no suggestion is left to act on, so the user can ask for new ideas for the rest of
+  //   the day instead of facing a footer whose bulk actions refer to suggestions they cannot see.
+  const onGenerateSuggestions = useCallback(() => {
+    snapDashboardAction("generateProposedAgendaSuggestions");
+    return runGeneration({ forceRegenerate: true });
+  }, [runGeneration]);
 
   const onSchedule = useCallback((event, row) => {
     event.preventDefault();
@@ -383,11 +410,14 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
     await app.navigate(`https://www.amplenote.com/notes/${ noteUuid }`);
   }, [app]);
 
-  const onApprove = useCallback(() => {
-    snapDashboardAction("scheduleAllProposedAgenda", { count: pendingCount(proposed, scheduledKeys, dismissedKeys) });
-    return approveAllProposed(app, { defaultNoteUuid, dismissedKeys, llmDateRecord, proposed, scheduledKeys,
-      setApproving, setScheduledKeys });
-  }, [app, defaultNoteUuid, dismissedKeys, llmDateRecord, proposed, scheduledKeys]);
+  // ------------------------------------------------------------------------------------------
+  // @desc Schedule every suggestion still visible and unscheduled; elapsed suggestions hidden from today are skipped.
+  // @param {Array<object>} visiblePendingProposals - _visiblePendingProposals output for the rows on screen.
+  const onApprove = useCallback(visiblePendingProposals => {
+    snapDashboardAction("scheduleAllProposedAgenda", { count: visiblePendingProposals.length });
+    return approveAllProposed(app, { defaultNoteUuid, dismissedKeys, llmDateRecord, proposed: visiblePendingProposals,
+      scheduledKeys, setApproving, setScheduledKeys });
+  }, [app, defaultNoteUuid, dismissedKeys, llmDateRecord, scheduledKeys]);
 
   // The first run waits for the calendar events, or for CALENDAR_EVENTS_WAIT_MILLISECONDS to pass without them.
   useEffect(() => {
@@ -462,7 +492,9 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
     return <ProposedAgendaMessage dateControl={ dateControl } message={ projectNotice || "No schedule could be proposed yet." }
       onRetry={ () => runGeneration() } />;
   }
-  const pending = pendingCount(proposed, scheduledKeys, dismissedKeys);
+  const visiblePendingProposals = _visiblePendingProposals(proposed, rows, scheduledKeys);
+  const pending = visiblePendingProposals.length;
+  const rowCountLabel = `${ rows.length } on the ${ dayGroups.length > 1 ? "agenda" : "day" }`;
   const calendarCount = obligations.filter(row => row.source === "event").length;
   const headerActions = <div className="proposed-agenda-header-actions">
     <button className="proposed-agenda-model" onClick={ onChangeModel } title="Change AI provider" type="button">
@@ -514,18 +546,23 @@ export default function ProposedAgendaWidget({ app, calendarEvents, currentDate,
           )) }
         </div>
         <div className="proposed-agenda-footer">
-          <span className="proposed-agenda-pending">{ pending } { pending === 1 ? "suggestion" : "suggestions" } unscheduled
-            { " · " }{ rows.length } on the { dayGroups.length > 1 ? "agenda" : "day" }</span>
-          <button className="proposed-agenda-schedule-all" disabled={ approving || pending === 0 } onClick={ onApprove } type="button">
-            Schedule all</button>
+          <span className="proposed-agenda-pending">
+            { pending > 0 ? `${ pending } ${ pending === 1 ? "suggestion" : "suggestions" } unscheduled · ` : "" }{ rowCountLabel }</span>
+          { pending > 0
+            ? <button className="proposed-agenda-schedule-all" disabled={ approving }
+                onClick={ () => onApprove(visiblePendingProposals) } type="button">Schedule all</button>
+            : <button className="proposed-agenda-generate-suggestions" disabled={ approving } onClick={ onGenerateSuggestions }
+                title="Suggest tasks for the rest of this day" type="button">Generate suggestions</button> }
           <button className="proposed-agenda-approve" disabled={ approving }
             onClick={ onAccept } title="Save this agenda to its dated note" type="button">
             { approving ? "Saving …" : "Accept agenda" }</button>
         </div>
         <div className="proposed-agenda-secondary-footer">
           { attribution ? <span className="proposed-agenda-attribution">{ attribution }</span> : null }
-          <button className="proposed-agenda-dismiss-all" disabled={ approving || pending === 0 } onClick={ onDismissAll } type="button">
-            Dismiss all suggestions</button>
+          { pending > 0
+            ? <button className="proposed-agenda-dismiss-all" disabled={ approving }
+                onClick={ () => onDismissAll(visiblePendingProposals) } type="button">Dismiss all suggestions</button>
+            : null }
         </div>
       </WidgetWrapper>
       { providerPopupOpen

@@ -185,7 +185,7 @@
   .proposed-agenda-calendar-link { color: $color-link; white-space: nowrap; }
   .proposed-agenda-footer { align-items: center; background: $color-bg-secondary; border-top: 1px solid $color-border; display: flex; gap: $sp-sm; margin-top: $sp-md; padding: $sp-md $sp-md $sp-sm; }
   .proposed-agenda-pending { color: $color-text-muted; flex: 1; }
-  .proposed-agenda-approve, .proposed-agenda-schedule-all {
+  .proposed-agenda-approve, .proposed-agenda-generate-suggestions, .proposed-agenda-schedule-all {
     border: 1px solid $color-border;
     border-radius: 8px;
     font-size: $smaller-font-size;
@@ -194,7 +194,7 @@
     white-space: nowrap;
   }
   .proposed-agenda-approve { background: $color-link; border-color: $color-link; @include contrasting-color(color, $color-link); }
-  .proposed-agenda-schedule-all { background: $color-bg-card; color: $color-text; }
+  .proposed-agenda-generate-suggestions, .proposed-agenda-schedule-all { background: $color-bg-card; color: $color-text; }
   .proposed-agenda-secondary-footer { align-items: center; background: $color-bg-secondary; color: $color-text-muted; display: flex; gap: 12px; justify-content: space-between; padding: 0 $sp-md $sp-sm; }
   .proposed-agenda-attribution { font-size: $smaller-font-size; }
   .proposed-agenda-dismiss-all { background: none; border: 0; color: $color-text-muted; font-size: $smaller-font-size; margin-left: auto; padding: 0; }
@@ -219,7 +219,7 @@
     .proposed-agenda-item { column-gap: $sp-md; }
     .proposed-agenda-footer { flex-wrap: wrap; }
     .proposed-agenda-pending { flex-basis: 100%; }
-    .proposed-agenda-schedule-all { margin-left: auto; }
+    .proposed-agenda-generate-suggestions, .proposed-agenda-schedule-all { margin-left: auto; }
   }
   @container (max-width: 420px) {
     .widget-header { align-items: flex-start; }

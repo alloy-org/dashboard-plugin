@@ -3,8 +3,8 @@
 // files recent notes under. A band under the header counts the notes and dismisses or applies every row shown, with a
 // menu beside each for every suggestion on every page once there are three or more. Each row shows a note with the tags
 // it already has, the tags that fit it as toggles with the best one selected (unless applying it would create a new
-// tag), and an Apply button; an applied row stays in place with an Undo until the next load. Rows are ordered by score
-// and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
+// tag), and an Apply button; an applied row shows an Undo and a five-second countdown bar, paused while hovered or
+// focused, then collapses out of the list. Rows are ordered by confidence, then score, and paged, three to a page in a one-cell widget and five in a two-cell one, with the shared pager in the footer. Under
 // each note's name its opening is rendered as markdown, clipped to one line. Each tag carries a word for how confident
 // the rater is that it fits (Confident, Prospective, or Maybe?) on a badge whose color runs from yellow to deep green
 // with its relevance, and hovering the badge explains the score; a tag on three or more notes says how many beneath its
@@ -35,8 +35,14 @@ const SUGGESTIONS_ADDED_PER_CELL = 2;
 const DAY_MILLISECONDS = 86400000;
 // How long a dismissed row takes to collapse; it leaves the list once the collapse and the write have both finished.
 // Matches $suggested-actions-collapse-duration in the stylesheet.
+// How long an applied row shows its confirmation, with a bar counting down, before it collapses out of the list.
+export const APPLIED_ROW_COUNTDOWN_MILLISECONDS = 5000;
 export const ROW_COLLAPSE_MILLISECONDS = 280;
-const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing", undoing: "undoing" });
+const NOTE_STATUS = Object.freeze({ applied: "applied", applying: "applying", dismissed: "dismissed", dismissing: "dismissing",
+  retired: "retired", retiring: "retiring", undoing: "undoing" });
+// Statuses of a row that has left the list, and of an applied row still on its way out.
+const GONE_STATUSES = new Set([NOTE_STATUS.dismissed, NOTE_STATUS.retired]);
+const APPLIED_STATUSES = new Set([NOTE_STATUS.applied, NOTE_STATUS.retiring, NOTE_STATUS.undoing]);
 const BUSY_STATUSES = new Set([NOTE_STATUS.applying, NOTE_STATUS.dismissing, NOTE_STATUS.undoing]);
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 // The words for how well a tag fits, by the lowest relevance each applies from, following the rating rubric's steps.
@@ -66,8 +72,8 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null,
   const { noteStates, runNoteAction, runNotesAction } = useNoteStates(reloadCount);
   const { selectedTagsFor, toggleTag } = useSelectedTags(reloadCount);
   const statusFor = suggestion => noteStates[suggestion.noteUuid]?.status || null;
-  const visibleSuggestions = orderedSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.dismissed);
-  const openSuggestions = visibleSuggestions.filter(suggestion => statusFor(suggestion) !== NOTE_STATUS.applied);
+  const visibleSuggestions = orderedSuggestions.filter(suggestion => !GONE_STATUSES.has(statusFor(suggestion)));
+  const openSuggestions = visibleSuggestions.filter(suggestion => ![NOTE_STATUS.applied, NOTE_STATUS.retiring].includes(statusFor(suggestion)));
   const cellSizing = useContext(WidgetSizeContext);
   const pageSize = suggestionsPerPage(cellSizing?.gridHeightSize);
   const [pageIndex, setPageIndex] = useState(0);
@@ -102,6 +108,10 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null,
   }, [app, runNotesAction]);
   const applySuggestion = useCallback(suggestion => applySuggestions([suggestion]), [applySuggestions]);
   const dismissSuggestion = useCallback(suggestion => dismissSuggestions([suggestion]), [dismissSuggestions]);
+  const retireAppliedSuggestion = useCallback(suggestion => runNoteAction(suggestion.noteUuid, NOTE_STATUS.retiring, async () => {
+    await new Promise(resolve => window.setTimeout(resolve, ROW_COLLAPSE_MILLISECONDS));
+    return { status: NOTE_STATUS.retired };
+  }), [runNoteAction]);
   const undoSuggestion = useCallback((suggestion, appliedTags) => runNoteAction(suggestion.noteUuid, NOTE_STATUS.undoing, async () => {
     await undoAppliedTags(app, { noteUuid: suggestion.noteUuid, tags: appliedTags });
     return null;
@@ -130,7 +140,8 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null,
         <ul className="suggested-actions-list">
           {shownSuggestions.map(suggestion => (
             <TagSuggestionRow app={app} key={suggestion.noteUuid} noteState={noteStates[suggestion.noteUuid] || null}
-              onApply={applySuggestion} onDismiss={dismissSuggestion} onToggleTag={toggleTag} onUndo={undoSuggestion}
+              onApply={applySuggestion} onCountdownElapsed={retireAppliedSuggestion} onDismiss={dismissSuggestion} onToggleTag={toggleTag}
+              onUndo={undoSuggestion}
               selectedTags={selectedTagsFor(suggestion)} suggestion={suggestion} />
           ))}
         </ul>
@@ -452,16 +463,18 @@ function NoteOpening({ excerpt, openingMarkdown }) {
 // ----------------------------------------------------------------------------------------------
 // @desc One note's suggestion: the note's name with the tags it has, its opening and a summary line, its recommended tags as toggles, Apply,
 //   and Dismiss. The Apply button names only how many tags it applies; with every tag unselected it becomes a Dismiss
-//   button that does what the × does. Once applied, the row becomes a confirmation with Undo. While it is being dismissed the row collapses:
-//   its height is pinned to what it measures, then released to zero so the stylesheet's transition can run, and it is
-//   restored should the dismissal fail.
-// @param {object} props - { app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
+//   button that does what the × does. Once applied, the row becomes a confirmation with Undo and a bar counting down
+//   APPLIED_ROW_COUNTDOWN_MILLISECONDS, paused while the pointer or focus is on the row, after which onCountdownElapsed
+//   retires it. While it is being dismissed or retired the row collapses: its height is pinned to what it measures,
+//   then released to zero so the stylesheet's transition can run, and it is restored should the dismissal fail.
+// @param {object} props - { app, noteState, onApply, onCountdownElapsed, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }.
 // @returns {JSX.Element} The list item.
-function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }) {
+function TagSuggestionRow({ app, noteState, onApply, onCountdownElapsed, onDismiss, onToggleTag, onUndo, selectedTags, suggestion }) {
   const { excerpt, noteName, noteTags = [], noteUuid, openingMarkdown, recommendations } = suggestion;
   const status = noteState?.status || null;
   const isBusy = BUSY_STATUSES.has(status);
-  const isCollapsing = status === NOTE_STATUS.dismissing;
+  const isCollapsing = status === NOTE_STATUS.dismissing || status === NOTE_STATUS.retiring;
+  const countdown = usePausableCountdown(status === NOTE_STATUS.applied, APPLIED_ROW_COUNTDOWN_MILLISECONDS, () => onCountdownElapsed(suggestion));
   const rowRef = useRef(null);
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -475,10 +488,13 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
     row.style.maxHeight = "0px";
   }, [isCollapsing]);
   const errorText = noteState?.error ? <p className="suggested-actions-error">{noteState.error}</p> : null;
-  if (status === NOTE_STATUS.applied || status === NOTE_STATUS.undoing) {
+  if (APPLIED_STATUSES.has(status)) {
     const appliedTags = noteState.appliedTags || [];
+    const appliedClassName = `suggested-actions-item suggested-actions-item--applied${ isCollapsing ? " suggested-actions-item--collapsing" : "" }`;
+    const countdownClassName = `suggested-actions-countdown-bar${ countdown.isPaused ? " suggested-actions-countdown-bar--paused" : "" }`;
     return (
-      <li className="suggested-actions-item suggested-actions-item--applied" ref={rowRef}>
+      <li aria-hidden={isCollapsing || undefined} className={appliedClassName} onBlur={countdown.resume} onFocus={countdown.pause}
+        onMouseEnter={countdown.pause} onMouseLeave={countdown.resume} ref={rowRef}>
         <span aria-hidden="true" className="suggested-actions-applied-mark">✓</span>
         <div className="suggested-actions-applied-summary">
           <strong className="suggested-actions-applied-name">{noteName}</strong>
@@ -489,6 +505,9 @@ function TagSuggestionRow({ app, noteState, onApply, onDismiss, onToggleTag, onU
         <button className="suggested-actions-undo-button" disabled={isBusy} onClick={() => onUndo(suggestion, appliedTags)} type="button">
           {status === NOTE_STATUS.undoing ? "Undoing…" : "Undo"}</button>
         {errorText}
+        {status === NOTE_STATUS.applied ? (
+          <span aria-hidden="true" className={countdownClassName} style={{ animationDuration: `${ APPLIED_ROW_COUNTDOWN_MILLISECONDS }ms` }} />
+        ) : null}
       </li>
     );
   }
@@ -561,6 +580,36 @@ function useSeenSuggestionCounting(app, shownNoteUuids) {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [app, shownNoteUuidsKey]);
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc A countdown that runs while isActive, calls onElapsed once it reaches zero, and can be paused and resumed,
+//   keeping the time left. It starts over from the full duration each time it becomes active.
+// @param {boolean} isActive - Whether the countdown should run.
+// @param {number} durationMilliseconds - The full countdown.
+// @param {function} onElapsed - Called when the countdown reaches zero.
+// @returns {object} { isPaused, pause, resume }.
+function usePausableCountdown(isActive, durationMilliseconds, onElapsed) {
+  const [isPaused, setIsPaused] = useState(false);
+  const remainingRef = useRef(durationMilliseconds);
+  const onElapsedRef = useRef(onElapsed);
+  onElapsedRef.current = onElapsed;
+  useEffect(() => {
+    if (!isActive) {
+      remainingRef.current = durationMilliseconds;
+      return undefined;
+    }
+    if (isPaused) return undefined;
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => onElapsedRef.current(), remainingRef.current);
+    return () => {
+      window.clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
+    };
+  }, [durationMilliseconds, isActive, isPaused]);
+  const pause = useCallback(() => setIsPaused(true), []);
+  const resume = useCallback(() => setIsPaused(false), []);
+  return { isPaused, pause, resume };
 }
 
 // ----------------------------------------------------------------------------------------------
