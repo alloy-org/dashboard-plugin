@@ -1,12 +1,13 @@
 // Suggested Actions widget: the header every widget shares, a tinted band with the count, Refresh, and the bulk Dismiss
 // and Apply links with their all-pages menus, a paged list of notes on alternating fills, and a footer band holding the
-// shown range and the pager. Each row holds the note (name with the tags it has or an amber "No tags" callout, its opening rendered from markdown and
-// clipped to one line, summary line), its recommended tags as monospace toggle chips with a relevance-colored
-// confidence badge and, for a well-used tag, a usage line beneath, an Apply button (outlined when the tag is only a
-// best guess, and a neutral Dismiss when no tag is selected), and a dismiss ×. The row lays out by the widget's own width: one line of
-// four columns when full width, the note above its tags and button when narrower, and everything stacked on a phone.
-// A dismissed row fades and collapses to nothing before it leaves the list; an applied row first shows a bar along its
-// bottom edge counting down to the same collapse.
+// shown range and the pager. While more notes are being looked through, three tag marks scan beside the count. Each row
+// holds the note (name on one line with the tags it has or an amber "No tags" callout, its opening rendered from
+// markdown and clipped to one line, a muted summary line), its recommended tags as monospace toggle chips with a
+// relevance-colored confidence badge and, for a well-used tag, a usage line beneath, an Apply button (outlined when the
+// tag is only a best guess, and a neutral Dismiss when no tag is selected), and a dismiss ×. The row lays out by the
+// widget's own width: one line of four columns when full width, the note above its tags and button when narrower, and
+// everything stacked on a phone. A dismissed row fades and collapses to nothing before it leaves the list; an applied
+// row first shows a bar along its bottom edge counting down to the same collapse.
 // Fills come from the host palette, so each theme bands the widget in its own colors.
 
 @use 'theme-tokens' as *;
@@ -49,9 +50,66 @@ $suggested-actions-collapse-duration: 280ms;
   }
 
   .suggested-actions-summary-count {
+    align-items: center;
+    display: flex;
     flex: 1 1 auto;
+    flex-wrap: wrap;
     font-weight: 500;
+    gap: $sp-xs $sp-md;
     min-width: 0;
+  }
+
+  // While more notes are being looked through: three tag marks lighting in turn, then how far the rating has got.
+  .suggested-actions-searching-indicator {
+    align-items: center;
+    color: $color-text-secondary;
+    display: inline-flex;
+    font-size: $smaller-font-size;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .suggested-actions-searching-marks {
+    align-items: center;
+    display: inline-flex;
+    gap: 3px;
+  }
+
+  // Each mark is a small tag: a square with one corner pointed, turned so the point leads.
+  .suggested-actions-searching-mark {
+    animation: suggested-actions-searching-scan 1.2s ease-in-out infinite;
+    background: $color-blue;
+    border-radius: 2px 50% 50% 2px;
+    height: 7px;
+    opacity: 0.25;
+    width: 10px;
+
+    &:nth-child(2) {
+      animation-delay: 0.2s;
+    }
+
+    &:nth-child(3) {
+      animation-delay: 0.4s;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+      opacity: 0.6;
+    }
+  }
+
+  @keyframes suggested-actions-searching-scan {
+    0%, 70%, 100% {
+      opacity: 0.25;
+      transform: translateY(0);
+    }
+
+    30% {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
   }
 
   .suggested-actions-rating-error {
@@ -225,8 +283,9 @@ $suggested-actions-collapse-duration: 280ms;
     column-gap: $sp-lg;
     display: grid;
     grid-template-areas: "note tags apply dismiss";
-    // The tags get the larger share, so two chips with their confidence words share a line.
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr) auto auto;
+    // The note's name and the tags share the width nearly evenly, with the note a little ahead so its name and the
+    // "No tags" callout keep to one line.
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
     padding: $sp-sm $sp-lg;
     row-gap: $sp-md;
 
@@ -255,10 +314,10 @@ $suggested-actions-collapse-duration: 280ms;
     min-width: 0;
   }
 
+  // One line: the name gives up width, ending in an ellipsis, before a tag or the "No tags" callout wraps below it.
   .suggested-actions-note-heading {
     align-items: baseline;
     display: flex;
-    flex-wrap: wrap;
     gap: $sp-xs $sp-sm;
     min-width: 0;
   }
@@ -269,8 +328,9 @@ $suggested-actions-collapse-duration: 280ms;
     color: $color-text;
     cursor: pointer;
     font-size: $default-font-size;
+    flex: 0 1 auto;
     font-weight: 500;
-    max-width: 100%;
+    min-width: 0;
     overflow: hidden;
     padding: 0;
     text-align: left;
@@ -281,8 +341,13 @@ $suggested-actions-collapse-duration: 280ms;
     white-space: nowrap;
   }
 
+  // A note's own tags shrink with the name, to an ellipsis, so several of them cannot squeeze the name out of the line.
   .suggested-actions-note-tag {
     background: $color-bg-code;
+    flex: 0 1 auto;
+    min-width: 3em;
+    overflow: hidden;
+    text-overflow: ellipsis;
     border-radius: 4px;
     color: $color-text;
     font-family: $font-monospace;
@@ -358,10 +423,11 @@ $suggested-actions-collapse-duration: 280ms;
     }
   }
 
+  // Incidental details, so they recede in the secondary text color at regular weight.
   .suggested-actions-meta {
-    color: $color-text;
+    color: $color-text-secondary;
     font-size: $smaller-font-size;
-    font-weight: 600;
+    font-weight: 400;
     margin: 2px 0 0;
   }
 

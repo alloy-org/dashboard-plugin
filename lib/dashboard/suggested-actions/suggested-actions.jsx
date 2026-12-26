@@ -67,7 +67,7 @@ const RELEVANCE_COLOR_HIGHEST = 100;
 // @returns {JSX.Element} The widget.
 export default function SuggestedActionsWidget({ app, initialSuggestions = null, isNewlyAdded = false }) {
   const [reloadCount, setReloadCount] = useState(0);
-  const { error, progress, result } = useTagSuggestions(app, { initialSuggestions, reloadCount });
+  const { error, isLoading, progress, result } = useTagSuggestions(app, { initialSuggestions, reloadCount });
   useWidgetLoadedEvent("suggested-actions", result !== null && !error, !!error);
   const orderedSuggestions = useMemo(() => suggestionsByScore(result?.suggestions || []), [result]);
   const { noteStates, runNoteAction, runNotesAction } = useNoteStates(reloadCount);
@@ -131,9 +131,9 @@ export default function SuggestedActionsWidget({ app, initialSuggestions = null,
     <WidgetWrapper subtitle="" widgetId="suggested-actions">
       {result ? (
         <SuggestedActionsSummary applyAction={applyAction} dismissAction={dismissAction}
-          isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} isBusy={isAnyRowBusy}
+          isBestGuessOnly={openSuggestions.length > 0 && openSuggestions.every(_isBestGuess)} isBusy={isAnyRowBusy} isSearching={isLoading}
           offersAllPages={idleSuggestions.length >= ALL_PAGES_MENU_MINIMUM_SUGGESTIONS} onRefresh={refresh}
-          openCount={openSuggestions.length} ratingError={result.ratingError} unratedCount={result.unratedCount} />
+          openCount={openSuggestions.length} progress={progress} ratingError={result.ratingError} unratedCount={result.unratedCount} />
       ) : null}
       {error || result === null || !visibleSuggestions.length ? (
         <SuggestedActionsMessage error={error} isNewlyAdded={isNewlyAdded} progress={progress} result={result} />
@@ -322,14 +322,15 @@ function SuggestedActionsMessage({ error, isNewlyAdded, progress, result }) {
 
 // ----------------------------------------------------------------------------------------------
 // @desc The band under the header: how many notes were found to tag, or have only a possible tag when every open
-//   suggestion is a best guess, a failed rating's message, a Refresh button whose hover says how many notes are still
-//   to rate, then Dismiss all and Apply all for the open rows on this page, each with a menu reaching every page once
+//   suggestion is a best guess, followed while more notes are being looked through by a searching indicator, then a
+//   failed rating's message, a Refresh button whose hover says how many notes are still to rate, then Dismiss all and Apply all for the open rows on this page, each with a menu reaching every page once
 //   there are enough open suggestions.
-// @param {object} props - { applyAction, dismissAction, isBestGuessOnly, isBusy, offersAllPages, onRefresh, openCount,
-//   ratingError, unratedCount }: each action is { allCount, onAll, onShown, shownCount }, as SummaryBulkAction takes it.
+// @param {object} props - { applyAction, dismissAction, isBestGuessOnly, isBusy, isSearching, offersAllPages, onRefresh,
+//   openCount, progress, ratingError, unratedCount }: each action is { allCount, onAll, onShown, shownCount }, as
+//   SummaryBulkAction takes it; progress is the running load's { ratedCount, totalCount }, or null before it rates.
 // @returns {JSX.Element} The band.
-function SuggestedActionsSummary({ applyAction, dismissAction, isBestGuessOnly, isBusy, offersAllPages, onRefresh, openCount, ratingError,
-  unratedCount }) {
+function SuggestedActionsSummary({ applyAction, dismissAction, isBestGuessOnly, isBusy, isSearching, offersAllPages, onRefresh, openCount,
+  progress, ratingError, unratedCount }) {
   const notesText = `${ openCount } note${ openCount === 1 ? "" : "s" }`;
   const countText = !openCount ? "No notes waiting for a tag" : isBestGuessOnly ? `Found ${ notesText } with a possible tag`
     : `Found ${ notesText } you might want to tag for improved browsing`;
@@ -337,13 +338,36 @@ function SuggestedActionsSummary({ applyAction, dismissAction, isBestGuessOnly, 
     : "Look for more suggestions";
   return (
     <div className="suggested-actions-summary">
-      <span className="suggested-actions-summary-count">{countText}</span>
+      <span className="suggested-actions-summary-count">
+        {countText}
+        {isSearching ? <SearchingIndicator progress={progress} /> : null}
+      </span>
       {ratingError ? <span className="suggested-actions-rating-error" title={ratingError}>Rating stopped: {ratingError}</span> : null}
       <button aria-label="Refresh suggestions" className="suggested-actions-refresh-button" onClick={onRefresh}
         title={refreshTitle} type="button"><RefreshIcon /></button>
       <SummaryBulkAction action={dismissAction} isBusy={isBusy} offersAllPages={offersAllPages} verb="Dismiss" />
       <SummaryBulkAction action={applyAction} isBusy={isBusy} offersAllPages={offersAllPages} verb="Apply" />
     </div>
+  );
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Shown after the count while more notes are being looked through: three tag-shaped marks lighting in turn like
+//   a scanner, and once rating starts, how far it has got ("3 of 12").
+// @param {object} props - { progress }: the running load's { ratedCount, totalCount }, or null before it rates.
+// @returns {JSX.Element} The indicator.
+function SearchingIndicator({ progress }) {
+  const progressText = progress?.totalCount ? `${ Math.min(progress.ratedCount + 1, progress.totalCount) } of ${ progress.totalCount }` : "";
+  const label = progressText ? `Looking for more notes to tag: rating ${ progressText }` : "Looking for more notes to tag";
+  return (
+    <span aria-label={label} className="suggested-actions-searching-indicator" role="status" title={label}>
+      <span aria-hidden="true" className="suggested-actions-searching-marks">
+        <span className="suggested-actions-searching-mark" />
+        <span className="suggested-actions-searching-mark" />
+        <span className="suggested-actions-searching-mark" />
+      </span>
+      <span aria-hidden="true" className="suggested-actions-searching-text">{progressText ? `searching · ${ progressText }` : "searching"}</span>
+    </span>
   );
 }
 
@@ -701,9 +725,11 @@ function useSelectedTags(reloadCount) {
 //   The initial suggestions are shown while the first load runs; a failed load keeps them on screen.
 // @param {object} app - Amplenote app bridge.
 // @param {object} options - { initialSuggestions, reloadCount }; reloadCount is bumped by the Refresh button.
-// @returns {object} { error, progress, result }: result is null while there is nothing to show yet.
+// @returns {object} { error, isLoading, progress, result }: result is null while there is nothing to show yet, and
+//   isLoading is true while a load runs, including one behind suggestions already on screen.
 function useTagSuggestions(app, { initialSuggestions, reloadCount }) {
   const [error, setError] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(() => (initialSuggestions?.length ? _initialResult(initialSuggestions) : null));
   const shownResultRef = useRef(result);
@@ -711,6 +737,7 @@ function useTagSuggestions(app, { initialSuggestions, reloadCount }) {
   useEffect(() => {
     let isActive = true;
     setError(null);
+    setIsLoading(true);
     setProgress(null);
     if (reloadCount > 0) setResult(null);
     loadTagSuggestionsOnce(app, { onProgress: nextProgress => isActive && setProgress(nextProgress), reload: reloadCount > 0 })
@@ -720,10 +747,12 @@ function useTagSuggestions(app, { initialSuggestions, reloadCount }) {
         if (!isActive) return;
         logIfEnabled("[SuggestedActions] load failed", caughtError);
         if (!shownResultRef.current) setError(caughtError?.message || String(caughtError));
+      }).finally(() => {
+        if (isActive) setIsLoading(false);
       });
     return () => { isActive = false; };
   }, [app, reloadCount]);
-  return { error, progress, result };
+  return { error, isLoading, progress, result };
 }
 
 // ----------------------------------------------------------------------------------------------

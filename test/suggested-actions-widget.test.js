@@ -1,7 +1,8 @@
 // Tests for the Suggested Actions widget: a stored suggestion is shown with its best tag selected, applied, and undone;
-// rows are paged three to a page in one cell and five in two, with Dismiss-all and Apply-all for the page shown and a
+// rows are paged three to a page in one cell and six in two, with Dismiss-all and Apply-all for the page shown and a
 // menu for every page; a dismissed row collapses before it leaves, an applied row counts down five seconds (paused on hover) before it does, and dismissing or applying appends to the decision log; a row on screen for ten seconds is counted as seen once; and the dev seed gives the widget at
-// least seven suggestions. While loading it says it is exploring untagged notes; a widget just added that finds nothing
+// least seven suggestions. While loading it says it is exploring untagged notes, and scans beside the count while a load
+// runs behind suggestions already shown; a widget just added that finds nothing
 // says when it will show; and the visibility hook shows a widget the user adds during the visit.
 import { jest } from "@jest/globals";
 import { act, createElement } from "react";
@@ -363,6 +364,19 @@ describe("SuggestedActionsWidget", () => {
   });
 
   // Last in this group: it ends with the empty load still shared, which a later test would otherwise join.
+  it("scans beside the count while it looks for more notes behind the suggestions shown, and calls out a note with no tags", async () => {
+    const app = appWithStoredSuggestions(1);
+    const initialSuggestions = [{ excerpt: "Opening", noteName: "Earlier note", noteTags: [], noteUuid: "earlier",
+      reasons: ["untagged"], recommendations: [{ rating: 95, tag: "work/acme" }] }];
+    act(() => { root.render(createElement(SuggestedActionsWidget, { app, initialSuggestions })); });
+    const indicator = container.querySelector(".suggested-actions-summary-count .suggested-actions-searching-indicator");
+    expect(indicator.getAttribute("aria-label")).toBe("Looking for more notes to tag");
+    expect(container.querySelectorAll(".suggested-actions-searching-mark")).toHaveLength(3);
+    expect(container.querySelector(".suggested-actions-note-heading .suggested-actions-no-tags-callout").textContent).toBe("No tags");
+    await settle();
+    expect(container.querySelector(".suggested-actions-searching-indicator")).toBeNull();
+  });
+
   it("explores untagged notes with a spinner, then explains when a just-added widget will show", async () => {
     const app = appWithStoredSuggestions(0);
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app, isNewlyAdded: true })); });
