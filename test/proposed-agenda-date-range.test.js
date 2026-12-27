@@ -416,6 +416,39 @@ describe("suggestScheduledTasksFromDashboard", () => {
     expect(rerolledDay.forceRegenerate).toBe(true);
   });
 
+  // A day planned in the morning is stored with its suggestions' hours. Asking the calendar again at noon reuses that
+  // stored day, and must not offer the morning hours that have since passed.
+  it("leaves out a stored agenda's suggestions that start before now when asked again later in the day", async () => {
+    const { app } = buildApp();
+    const notes = new Map();
+    app.createNote = jest.fn(async name => { notes.set(`note-${ notes.size }`, { content: "", name }); return `note-${ notes.size - 1 }`; });
+    app.findNote = jest.fn(async ({ name }) => {
+      const found = [...notes.entries()].find(([, note]) => note.name === name);
+      return found ? { name, uuid: found[0] } : null;
+    });
+    app.getNoteContent = jest.fn(async ({ uuid }) => notes.get(uuid)?.content ?? "");
+    app.replaceNoteContent = jest.fn(async ({ uuid }, content) => { if (notes.has(uuid)) notes.get(uuid).content = content; return true; });
+    const realTimerApis = ["clearImmediate", "clearInterval", "clearTimeout", "hrtime", "nextTick", "performance",
+      "queueMicrotask", "setImmediate", "setInterval", "setTimeout"];
+    const request = { endAt: null, scheduledTasks: [], taskDomain: { name: "Work", uuid: "dom-work" } };
+    try {
+      jest.useFakeTimers({ doNotFake: realTimerApis, now: new Date(2027, 0, 6, 8, 0) });
+      const morningSuggestions = await suggestScheduledTasksFromDashboard(app, { ...request, ...windowFromToday(1) });
+      expect(morningSuggestions.map(suggestion => suggestion.taskUUID)).toEqual(["task-7", "task-2"]);
+      const llmCallsInMorning = llmMock.mock.calls.length;
+
+      jest.setSystemTime(new Date(2027, 0, 6, 12, 0));
+      const noonSuggestions = await suggestScheduledTasksFromDashboard(app, { ...request, ...windowFromToday(1) });
+      const noonSeconds = Math.floor(Date.now() / 1000);
+
+      expect(llmMock.mock.calls).toHaveLength(llmCallsInMorning);
+      expect(noonSuggestions.map(suggestion => suggestion.taskUUID)).toEqual(["task-2"]);
+      expect(noonSuggestions.every(suggestion => suggestion.startAt >= noonSeconds)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   // [OpenAI GPT-5.6] Task: keep suggestions inside the calendar window supplied by Amplenote
   it("does not fall back to today when the supplied range is entirely past", async () => {
     const { app } = buildApp();

@@ -195,6 +195,24 @@ describe("suggestion slots", () => {
   });
 
   // ----------------------------------------------------------------------------------------------
+  // @desc Late in the day, a dismissed morning hour is not refilled in place: the replacement takes the next hour
+  //   after now instead.
+  it("passes over a preferred start that has already passed today", () => {
+    const refill = refillRejectedSuggestion({ activities: [], nowMinutes: 15 * 60 + 10, obligations: [],
+      preferredStartMinutes: 10 * 60, reserveTasks: [spare] });
+    expect(refill.placed.startTime).toBe("16:00");
+  });
+
+  // ----------------------------------------------------------------------------------------------
+  // @desc With no hour left before the end of the working day, a dismissed morning hour stays empty.
+  it("places nothing when the only open start is a preferred start that has passed", () => {
+    const refill = refillRejectedSuggestion({ activities: [], nowMinutes: 17 * 60 + 10, obligations: [],
+      preferredStartMinutes: 10 * 60, reserveTasks: [spare] });
+    expect(refill.placed).toBeNull();
+    expect(refill.reserveTasks).toEqual([spare]);
+  });
+
+  // ----------------------------------------------------------------------------------------------
   // @desc A suggestion under a newly scheduled event moves to the next free hour; one clear of it keeps its time.
   it("moves a suggestion that overlaps an obligation and leaves the others in place", () => {
     const covered = { durationMinutes: 60, startMinutes: 9 * 60, startTime: "09:00", title: "Covered" };
