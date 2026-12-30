@@ -60,6 +60,17 @@ async function show(app, calendarEvents, taskDomain = domain, currentDate = mond
 }
 
 // ----------------------------------------------------------------------------------------------
+// @desc A fully removed title must never fall back to the original markup.
+it.each([ [ "**Review** <img onerror=\"\">", "<strong>Review</strong> <img>" ], [ "<iframe></iframe>", "" ] ])(
+  "cleans a validated Proposed Agenda title %s",
+  async (title, expectedHtml) => {
+    const app = archiveHost([ { ...record, proposedTasks: [ { ...pending, title } ] } ]);
+    await show(app, []);
+    expect(container.querySelector(".proposed-agenda-text").innerHTML).toBe(expectedHtml);
+  },
+);
+
+// ----------------------------------------------------------------------------------------------
 // @desc Show the saved day while both calendar and task reads are stalled. The authoritative read can discover
 //   a different draft saved on another device, and only this later result gets actions or reports ready.
 it("previews immediately but waits for validation before allowing actions", async () => {

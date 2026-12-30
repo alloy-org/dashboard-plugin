@@ -115,10 +115,12 @@ describe("SuggestedActionsWidget", () => {
   it("renders a note's opening from its markdown, reading it for a suggestion stored without it", async () => {
     const app = appWithStoredSuggestions(1);
     const getNoteContent = app.getNoteContent;
-    app.getNoteContent = jest.fn(async ({ uuid }) => (uuid === "note-1" ? "# Launch notes\n**Ship** the _beta_" : getNoteContent({ uuid })));
+    const body = '# Launch notes\n**Ship** the _beta_ <img onerror="">';
+    app.getNoteContent = jest.fn(async ({ uuid }) => (uuid === "note-1" ? body : getNoteContent({ uuid })));
     await act(async () => { root.render(createElement(SuggestedActionsWidget, { app })); });
     await settle();
     const opening = container.querySelector(".suggested-actions-opening");
+    expect(opening.querySelector("[onerror]")).toBeNull();
     expect(opening.querySelector("strong").textContent).toBe("Ship");
     expect(opening.querySelector("em").textContent).toBe("beta");
     expect(opening.textContent).not.toContain("Launch notes");

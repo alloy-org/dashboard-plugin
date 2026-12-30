@@ -124,7 +124,7 @@ function useReasonTooltip(reason) {
 function ActivityRow({ onDismiss, onOpenNote, onSchedule, row, scheduledKeys, timeFormat }) {
   const [reasonExpanded, setReasonExpanded] = useState(false);
   const isScheduled = row.isObligation || scheduledKeys.has(activityKey(row));
-  const titleHtml = amplenoteMarkdownRender(row.title) || row.title;
+  const titleHtml = amplenoteMarkdownRender(row.title);
   const hasNote = !!(row.noteUuid || row.taskUuid);
   const reason = row.isObligation ? "" : calendarSuggestionExplanation(row);
   const hasReason = !!reason;

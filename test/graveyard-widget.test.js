@@ -183,7 +183,8 @@ describe("GraveyardWidget", () => {
 
   it("shows the markdown tooltip only after 500ms hover and includes note, created date, and score", async () => {
     jest.useFakeTimers();
-    const { cleanup, container } = await renderGraveyardWidget();
+    const content = '**Finish** the proposal <img onerror="">';
+    const { cleanup, container } = await renderGraveyardWidget({}, { content });
 
     const title = container.querySelector(".graveyard-task-title");
     expect(title).not.toBeNull();
@@ -210,6 +211,7 @@ describe("GraveyardWidget", () => {
     );
     expect(tooltip.textContent).toContain("Score 11");
     expect(tooltip.querySelector(".graveyard-task-score--hot")).not.toBeNull();
+    expect(tooltip.querySelector("[onerror]")).toBeNull();
     expect(tooltip.querySelector("strong")?.textContent).toBe("Finish");
 
     await cleanup();

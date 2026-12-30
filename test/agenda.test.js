@@ -48,6 +48,19 @@ describe("AgendaWidget", () => {
     container.remove();
   });
 
+  // ----------------------------------------------------------------------------------------------
+  // @desc Task formatting survives without carrying active HTML into an agenda row.
+  it("cleans task HTML while keeping inline emphasis", async () => {
+    const today = new Date();
+    const task = { content: '**Review** <img onerror="">', startAt: today.getTime(), uuid: "review-task" };
+    const tasks = { [formatDateKey(today)]: [ task ] };
+    const props = { app: buildMockApp(), currentDate: today.toISOString(), tasks };
+    await act(async () => root.render(createElement(AgendaWidget, props)));
+    const label = container.querySelector(".agenda-text");
+    expect(label.querySelector("strong").textContent).toBe("Review");
+    expect(label.querySelector("[onerror]")).toBeNull();
+  });
+
   it("omits tasks whose hideUntil is later than the current time", async () => {
     const nowMs = Date.now();
     const oneHourMs = 3_600_000;

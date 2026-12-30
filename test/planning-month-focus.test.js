@@ -42,18 +42,21 @@ async function settle() {
 
 // ----------------------------------------------------------------------------------------------
 // @desc Mount the planning widget on 2 Oct 2026 over a Q4 plan note whose October Focus bullet names three projects.
+// @param {string} content - Quarterly plan Markdown.
+// @param {number} gridHeightSize - A second grid row includes the week.
 // @returns {Promise<object>} The app stub, the widget root, and a cleanup that also restores the clock.
-async function renderPlanning() {
+async function renderPlanning(content = PLAN_NOTE_CONTENT, gridHeightSize = 1) {
   const restoreNow = freezeNow(new Date(2026, 9, 2));
   const app = createPlanWizardApp();
-  app.getNoteSections = jest.fn(async () => [{ heading: { text: "October" } }, { heading: { text: "November" } }]);
-  app.notes.push({ archived: false, content: PLAN_NOTE_CONTENT, localUuid: "local-q4", name: "Q4 2026 Work Plan",
+  const headings = [ "October", "November", "Week of September 28" ];
+  app.getNoteSections = jest.fn(async () => headings.map(text => ({ heading: { text } })));
+  app.notes.push({ archived: false, content, localUuid: "local-q4", name: "Q4 2026 Work Plan",
     tags: ["plugins/dashboard"], uuid: "q4-note" });
   const mountPoint = document.createElement("div");
   document.body.appendChild(mountPoint);
   const root = createRoot(mountPoint);
   await act(async () => {
-    root.render(createElement(PlanningWidget, { app, quarterlyPlans: { current: currentPlan, next: nextPlan },
+    root.render(createElement(PlanningWidget, { app, gridHeightSize, quarterlyPlans: { current: currentPlan, next: nextPlan },
       taskDomainName: "Work", taskDomainUUID: "domain-work" }));
   });
   await settle();
@@ -63,6 +66,22 @@ async function renderPlanning() {
     restoreNow();
   }, container: mountPoint };
 }
+
+// ----------------------------------------------------------------------------------------------
+// @desc Both sections accept formatted plan text and must reject active HTML.
+test("the month and week preserve Markdown and remove inline handlers", async () => {
+  const content = '## October\n**Monthly** <img alt="chart" onerror="">\n## Week of September 28\n_Weekly_ <img onerror="">';
+  const { cleanup, container } = await renderPlanning(content, 2);
+  try {
+    const sections = container.querySelectorAll(".month-content-text");
+    expect(sections).toHaveLength(2);
+    expect(sections[0].querySelector("strong").textContent).toBe("Monthly");
+    expect(sections[1].querySelector("em").textContent).toBe("Weekly");
+    expect(container.querySelector("[onerror]")).toBeNull();
+  } finally {
+    await cleanup();
+  }
+});
 
 test("the open month shows its projects and an intensity meter", async () => {
   const { cleanup, container } = await renderPlanning();

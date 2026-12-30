@@ -4,9 +4,10 @@
  * Task: Tippy.js tooltip wrapper — React component and canvas hook
  * Prompt summary: "replace hand-rolled tooltips with tippy.js, separated into its own component and stylesheet"
  */
-import tippy from 'tippy.js';
-import { useEffect, useRef } from 'react';
-import "styles/dashboard-tippy.scss"
+import { useEffect, useMemo, useRef } from "react";
+import "styles/dashboard-tippy.scss";
+import tippy from "tippy.js";
+import { sanitizeDashboardHtml } from "util/sanitize-dashboard-html";
 
 const TIPPY_DEFAULTS = {
   theme: 'dashboard',
@@ -15,43 +16,19 @@ const TIPPY_DEFAULTS = {
   offset: [0, 8],
 };
 
-// [Claude] Task: React wrapper component that attaches a tippy tooltip to its children
-// Prompt: "replace hand-rolled tooltips with tippy.js, separated into its own component"
-// Date: 2026-03-09 | Model: claude-4.6-opus-high-thinking
-// [Claude claude-4.7-opus] Task: migrate DashboardTippy from createElement to JSX
-// Prompt: "translate this project to render components with JSX instead"
-export default function DashboardTippy({ content, placement, interactive, children, ...rest }) {
-  const ref = useRef(null);
-  const instanceRef = useRef(null);
-
-  useEffect(() => {
-    if (!ref.current) return;
-    instanceRef.current = tippy(ref.current, {
-      ...TIPPY_DEFAULTS,
-      content: content || '',
-      placement: placement || 'top',
-      interactive: interactive || false,
-      allowHTML: true,
-      ...rest,
-    });
-    return () => {
-      instanceRef.current?.destroy();
-      instanceRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (instanceRef.current && content != null) {
-      instanceRef.current.setContent(content);
-    }
-  }, [content]);
-
-  return <span ref={ref} style={{ display: 'inline' }}>{children}</span>;
+// ----------------------------------------------------------------------------------------------
+// @desc Plain-text tooltips use Tippy's textContent path and should display literal punctuation.
+// @param {boolean} allowHTML - Whether Tippy will interpret markup.
+// @param {string} content - Fully assembled tooltip including dynamic metadata.
+// @returns {string} Text or sanitized markup for Tippy.
+function tooltipContent(allowHTML = true, content = "") {
+  return allowHTML ? sanitizeDashboardHtml(content) : content;
 }
 
-// [Claude] Task: hook for canvas-based tooltips using a tippy virtual element with optional interactive mode
-// Prompt: "when a user hovers on a bar, show interactive tooltip; on mouse leave, schedule delayed hide"
-// Date: 2026-03-18 | Model: claude-4.6-opus-high-thinking
+// ----------------------------------------------------------------------------------------------
+// @desc Share tooltip position and visibility between the canvas and its interactive popup.
+// @param {object} [options] - Tippy preferences and optional hide delay.
+// @returns {object} Methods for showing, hiding and scheduling a hide.
 export function useCanvasTippy(options = {}) {
   const instanceRef = useRef(null);
   const rectRef = useRef({ width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 });
@@ -87,6 +64,7 @@ export function useCanvasTippy(options = {}) {
       placement: options.placement || 'top',
       appendTo: () => document.body,
       ...options,
+      content: tooltipContent(options.allowHTML, options.content),
     });
 
     let onPopperEnter, onPopperLeave;
@@ -118,7 +96,7 @@ export function useCanvasTippy(options = {}) {
     const inst = instanceRef.current;
     if (!inst) return;
     rectRef.current = { width: 0, height: 0, top: screenY, right: screenX, bottom: screenY, left: screenX };
-    inst.setContent(content);
+    inst.setContent(tooltipContent(inst.props.allowHTML, content));
 
     const opts = options || {};
     const placement = opts.placement || inst.props.placement;
@@ -139,4 +117,36 @@ export function useCanvasTippy(options = {}) {
   }
 
   return { show, hide, scheduleHide, cancelScheduledHide };
+}
+
+// ----------------------------------------------------------------------------------------------
+// @desc Keep initial and updated tooltip content under the same HTML policy.
+// @param {object} props - Child trigger, tooltip content, and Tippy options.
+// @returns {JSX.Element} Tooltip trigger.
+export default function DashboardTippy({ allowHTML = true, children, content, interactive, placement, ...rest }) {
+  const ref = useRef(null);
+  const instanceRef = useRef(null);
+  const safeContent = useMemo(() => tooltipContent(allowHTML, content), [ allowHTML, content ]);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    instanceRef.current = tippy(ref.current, {
+      ...TIPPY_DEFAULTS,
+      allowHTML,
+      content: safeContent,
+      interactive: interactive || false,
+      placement: placement || "top",
+      ...rest,
+    });
+    return () => {
+      instanceRef.current?.destroy();
+      instanceRef.current = null;
+    };
+  }, [ allowHTML ]);
+
+  useEffect(() => {
+    instanceRef.current?.setContent(safeContent);
+  }, [ safeContent ]);
+
+  return <span ref={ref} style={{ display: "inline" }}>{children}</span>;
 }

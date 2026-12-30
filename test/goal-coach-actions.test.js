@@ -329,6 +329,27 @@ describe("Goal Coach action links", () => {
       expect(scheduledGoalCoachTask.startAt).toBeUndefined();
     });
 
+    // ----------------------------------------------------------------------------------------------
+    // @desc A fully filtered title stays empty while the explanation retains its Markdown.
+    it("cleans cached titles and explanations without restoring rejected HTML", async () => {
+      const content = MOCK_NOTE_CONTENT.replace("Message one luminary or press", "<iframe></iframe>")
+        .replace("This task aligns", '**Review** <img onerror="">');
+      const app = buildMockAppWithNote(content);
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      try {
+        const props = { app, gridHeightSize: 1, gridWidthSize: 2, onOpenSettings: jest.fn(),
+          providerApiKey: "test-key", taskDomainName: "Work", taskDomainUUID: "dom-work" };
+        await act(async () => root.render(createElement(GoalCoachWidget, props)));
+        const [ card ] = await waitForGoalCoachCards(container);
+        expect(card.querySelector(".goal-coach-card-title").innerHTML).toBe("");
+        expect(card.querySelector(".goal-coach-card-explanation strong").textContent).toBe("Review");
+        expect(card.querySelector("[onerror]")).toBeNull();
+      } finally {
+        await act(async () => root.unmount());
+      }
+    });
+
     it("hides Schedule for existing native tasks that already have startAt", async () => {
       const app = buildMockAppWithNote(MOCK_NOTE_CONTENT);
       const container = document.createElement("div");

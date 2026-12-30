@@ -55,6 +55,18 @@ describe("NotePeekWidget", () => {
     setPluginData({ settings: {} });
   });
 
+  // ----------------------------------------------------------------------------------------------
+  // @desc Host-provided HTML needs the same policy as locally rendered Markdown.
+  it("keeps host formatting but removes unsafe attributes and frames", async () => {
+    const html = '<h2>Release</h2><p onclick=""><em>Notes</em></p><iframe></iframe>';
+    const app = buildMockApp({ htmlFromContent: jest.fn().mockResolvedValue(html) });
+    const { container } = await renderWidget({ app, settings: storedRoadmapSettings() });
+    const preview = container.querySelector(".note-peek-content");
+    expect(preview.querySelector("h2").textContent).toBe("Release");
+    expect(preview.querySelector("em").textContent).toBe("Notes");
+    expect(preview.querySelector("iframe, [onclick]")).toBeNull();
+  });
+
   it("shows a full-body chooser, and no configure link, until a note has been chosen", async () => {
     const { app, container } = await renderWidget();
     expect(container.querySelector(".note-peek-chooser")).not.toBeNull();

@@ -233,7 +233,7 @@ function TaskList({ goalCoachTasks, maxTasks, headerActions, onTaskClick, listRe
           const isScheduled = task?.startAt != null || goalCoachTask.startAt != null;
           const taskKey = _taskKey(goalCoachTask);
           const isDismissing = dismissingTaskKeys.has(taskKey);
-          const titleHtml = amplenoteMarkdownRender(goalCoachTask.title) || goalCoachTask.title;
+          const titleHtml = amplenoteMarkdownRender(goalCoachTask.title);
           const explanationHtml = amplenoteMarkdownRender(goalCoachTask.explanation) || '';
           const cardClassName = `goal-coach-card${ goalCoachTask.isExisting ? '' : ' goal-coach-card--invented' }${ isDismissing ? ' goal-coach-card--dismissing' : '' }`;
           const titleClassName = `goal-coach-card-title${ isClickable ? ' goal-coach-card-title--clickable' : '' }`;

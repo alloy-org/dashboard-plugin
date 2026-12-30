@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "canvas-confetti": "^1.9.4",
+    "dompurify": "^3.5.2",
     "dotenv": "^16.0.3",
     "esbuild": "0.17.15",
     "isomorphic-fetch": "^3.0.0",
