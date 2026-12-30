@@ -200,6 +200,10 @@ describe("re-rolled day records", () => {
 });
 
 describe("showing a re-roll again", () => {
+  // The replay clock must still be on Tuesday so all of Wednesday is available for rescheduling.
+  beforeEach(() => { jest.useFakeTimers({ now: TUESDAY }); });
+  afterEach(() => { jest.useRealTimers(); });
+
   // ----------------------------------------------------------------------------------------------
   // @desc A re-rolled day's suggestions are shown again only on the date the re-roll was chosen.
   it("replays a re-roll only on the date it was chosen", async () => {

@@ -5,7 +5,6 @@ import { jest } from "@jest/globals";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { SETTING_KEYS } from "constants/settings";
-import { SAMPLE_TASKS } from "./fixtures/tasks.js";
 import { mockFetchAiProvider } from "./mock-fetch-ai-provider.js";
 
 const llmMock = jest.fn();
@@ -16,13 +15,14 @@ const { default: ProposedAgendaWidget } = await import("dashboard/proposed-agend
 const { forgetSharedTaskReads } = await import("util/all-notes-tasks");
 const { setPluginData } = await import("plugin-data");
 
-const CURRENT_DATE = new Date();
+// Keep the proposed 09:00 slot in the future on a working day, independent of the runner's clock.
+const CURRENT_DATE = new Date(2026, 9, 6, 8);
 
 // ----------------------------------------------------------------------------------------------
 // @desc App stub whose getTaskDomainTasks answers with a bridge failure envelope until `tasksReadable` is set.
 // @returns {object} { app, makeTasksReadable }
 function buildFlakyTaskApp() {
-  const openTasks = SAMPLE_TASKS.filter(task => !task.completedAt && !task.dismissedAt);
+  const openTasks = [ { content: "Update budget", noteUUID: "budget-note", uuid: "task-7" } ];
   let tasksReadable = false;
   const app = {
     alert: jest.fn().mockResolvedValue(undefined),
@@ -47,11 +47,12 @@ function buildFlakyTaskApp() {
 // @returns {Promise<void>}
 async function waitFor(predicate) {
   for (let attempt = 0; attempt < 100 && !predicate(); attempt += 1) {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    await act(async () => jest.advanceTimersByTimeAsync(20));
   }
 }
 
 beforeEach(() => {
+  jest.useFakeTimers({ now: CURRENT_DATE });
   llmMock.mockReset();
   llmMock.mockResolvedValue({ activities: [{ durationMinutes: 60, reason: "Highest-leverage item of the day.",
     startTime: "09:00", taskUuid: "task-7", title: "Update budget" }] });
@@ -60,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   document.body.innerHTML = "";
   setPluginData({ context: {}, settings: {} });
 });
