@@ -91,20 +91,16 @@ export default function DebugConsoleWidget({ adminToolsEnabled, app }) {
 
   // The session is fire-and-forget: it owns its own dialogs, and a rejection (a host that refuses to prompt)
   // has nowhere to surface but the log.
-  const handleDebug = () => {
+  const handleDebug = process.env.NODE_ENV === "development" ? () => {
     runDebugEvaluationSession(app).catch(error => logAlways('[debug-console] evaluation session failed:', error));
-  };
+  } : null;
 
   const logActions = (
     <>
-      <button
-        className="debug-console__header-button"
-        type="button"
-        onClick={handleDebug}
-        title="Evaluate an expression in the plugin host"
-      >
-        Debug
-      </button>
+      {process.env.NODE_ENV === "development" ? (
+        <button className="debug-console__header-button" type="button" onClick={handleDebug}
+          title="Evaluate an expression in the development dashboard">Debug</button>
+      ) : null}
       <button
         className="debug-console__header-button"
         disabled={entries.length === 0}
@@ -153,7 +149,7 @@ export default function DebugConsoleWidget({ adminToolsEnabled, app }) {
     <div className="debug-console" ref={scrollRef}>
       {entries.length === 0
         ? <div className="debug-console__empty">No log messages yet. Enable Console Logging in Settings to
-            start capturing messages, or press Debug to evaluate an expression in the plugin host.</div>
+            start capturing messages.</div>
         : entries.map(entry => (
             <div key={entry.id} className="debug-console__entry">
               <span className="debug-console__timestamp">

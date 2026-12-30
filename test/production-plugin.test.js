@@ -60,18 +60,15 @@ test.each([true, false])("suggestion request logging respects Console logging=%s
 });
 
 // ----------------------------------------------------------------------------------------------
-// @desc Verify the Debug Console's evaluator works through the shipped bundle, whose host has no module
-//   loader — the evaluator builds its runner from the AsyncFunction constructor for exactly that reason.
-// [Claude claude-opus-5 (1M context)] Generated test for: the debugEvaluate embed action.
-test("debugEvaluate embed action evaluates an expression against the host app", async () => {
-  const plugin = runInNewContext(pluginCode, { console: { error: jest.fn(), log: jest.fn() }, setTimeout });
-  const app = { findNote: async ({ uuid }) => ({ name: "Daily jots", uuid }), settings: {} };
-
-  const evaluation = await plugin.onEmbedCall(app, "debugEvaluate", 'await app.findNote({ uuid: "note-9" })');
-
-  expect(evaluation.error).toBeNull();
-  expect(JSON.parse(evaluation.output)).toEqual({ name: "Daily jots", uuid: "note-9" });
-  expect(evaluation.resultType).toBe("Object");
+// @desc A debug layout or logging preference must never enable the development evaluator in a release.
+test("the compiled host excludes evaluation and rejects unlisted actions", async () => {
+  const plugin = runInNewContext(pluginCode, {});
+  const unavailable = jest.fn();
+  const app = { debugEvaluate: unavailable, extraMethod: unavailable, settings: { debug_console: "true" } };
+  expect(await plugin.onEmbedCall(app, "debugEvaluate")).toBeNull();
+  expect(await plugin.onEmbedCall(app, "extraMethod")).toBeNull();
+  expect(unavailable).not.toHaveBeenCalled();
+  expect(pluginCode).not.toContain("debugEvaluate");
 });
 
 // ----------------------------------------------------------------------------------------------
@@ -132,5 +129,6 @@ test("shipped embed payloads inflate to the stylesheet and client bundle", async
   expect(clientScript.length).toBeGreaterThan(100_000);
   expect(clientScript).toContain("dashboard-root");
   expect(clientScript).not.toContain("[browser-dev-app]");
+  expect(clientScript).not.toContain("debugEvaluate");
   expect(compiledCSS).toContain(".widget-");
 });

@@ -192,13 +192,17 @@ describe('Dashboard Plugin', () => {
       expect(result).toBe(true);
     });
 
-    it('should pass through setSetting to app.setSetting', async () => {
+    it('saves dashboard preferences and declines unrelated settings', async () => {
       const spyApp = {
         ...mockApp,
         setSetting: jest.fn().mockResolvedValue(true),
       };
-      const result = await plugin.onEmbedCall(spyApp, 'setSetting', 'myKey', 'myValue');
-      expect(spyApp.setSetting).toHaveBeenCalledWith('myKey', 'myValue');
+      await plugin.onEmbedCall(spyApp, "setSetting", "LLM Provider", "openai");
+      expect(spyApp.setSetting).toHaveBeenCalledWith("LLM Provider", "openai");
+      for (const setting of [ "myKey", "debug_console" ]) {
+        expect(await plugin.onEmbedCall(spyApp, "setSetting", setting, "ignored")).toBeNull();
+      }
+      expect(spyApp.setSetting).toHaveBeenCalledTimes(1);
     });
 
     it('should pass through createNote to app.createNote', async () => {
