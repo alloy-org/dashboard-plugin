@@ -1,5 +1,5 @@
 import confetti from "canvas-confetti";
-import { apiKeyFromProvider, configuredProviderEms, devTokenPresent, SETTING_KEYS } from "constants/settings";
+import { configuredProviderEms, devTokenPresent, SETTING_KEYS } from "constants/settings";
 import { _loadSeenUuidsMap, _maxTasksFromGrid, _recordSeenUuids, _taskGenerateCount, acceptedIdeaCard,
   applyGoalCoachAnalysisResult, fetchGoalCoachSuggestions, handleOpenSettings, handleTaskClick, recordDreamIdeaDecision,
   requestGoalCoachRefreshExcludingRecent, shouldFetchMoreTasksAfterGridGrowth, updateGoalCoachTaskMetadata,
@@ -34,34 +34,19 @@ const CARD_REMOVE_FADE_MS = 280;
 const NO_CONFIG_ERROR_CODES = new Set(['llm_error', 'no_provider_configured', 'parse_error', 'invalid_api_key']);
 
 // ----------------------------------------------------------------------------------------------
-// @desc Build a single diagnostic object capturing every input that influences whether the widget
-//   can reach paths 1 (cached note), 2 (app.callLLM on the plugin LLM license), or 3 (direct llmPrompt).
-// [Claude claude-opus-4-8 (1M context)] Task: report any-provider dev token presence instead of OpenAI-only env key
-function _describeGoalCoachConfigSnapshot(app, providerEm, providerApiKey, hasDevToken) {
-  const settings = app?.settings || {};
-  const rawLlmProvider = settings[SETTING_KEYS.LLM_PROVIDER_MODEL] ?? null;
-  const providerSettingKey = providerEm ? apiKeyFromProvider(providerEm) : null;
-  const settingsKeyLength = (settingKey) => {
-    const value = settingKey ? settings[settingKey] : null;
-    return typeof value === 'string' ? value.trim().length : 0;
-  };
-  const apiKeyLengthByProvider = {
-    anthropic: settingsKeyLength(SETTING_KEYS.LLM_API_KEY_ANTHROPIC),
-    gemini: settingsKeyLength(SETTING_KEYS.LLM_API_KEY_GEMINI),
-    grok: settingsKeyLength(SETTING_KEYS.LLM_API_KEY_GROK),
-    openai: settingsKeyLength(SETTING_KEYS.LLM_API_KEY_OPENAI),
-  };
-  const configuredProviderBuckets = Object.entries(apiKeyLengthByProvider)
-    .filter(([, length]) => length > 0).map(([bucket]) => bucket);
+// @desc Report provider choices and availability without inspecting credential values.
+// @param {boolean} hasDevToken - A local development override is available.
+// @param {boolean} hasKey - The selected provider has a saved credential.
+// @param {string} providerEm - Provider selected for this widget.
+// @returns {object} Diagnostic fields for the configuration log.
+function _describeGoalCoachConfigSnapshot(hasDevToken, hasKey, providerEm) {
+  const settings = pluginSettings();
   return {
-    propProviderEm: providerEm ?? null,
-    propProviderApiKeyLength: typeof providerApiKey === 'string' ? providerApiKey.trim().length : 0,
+    configuredProviderBuckets: configuredProviderEms(settings),
     hasDevToken: !!hasDevToken,
-    settingsLlmProvider: rawLlmProvider,
-    propProviderSettingKey: providerSettingKey,
-    settingsKeyLengthForProp: settingsKeyLength(providerSettingKey),
-    apiKeyLengthByProvider,
-    configuredProviderBuckets,
+    hasProviderKey: !!hasKey,
+    propProviderEm: providerEm ?? null,
+    settingsLlmProvider: settings[SETTING_KEYS.LLM_PROVIDER_MODEL] ?? null,
   };
 }
 
@@ -595,7 +580,7 @@ export default function GoalCoachWidget({ app, gridHeightSize, gridWidthSize, on
   }, [hasLlmConfig, proposedTasksNoteName, taskDomainUUID]);
 
   useEffect(() => {
-    const snapshot = _describeGoalCoachConfigSnapshot(app, providerEm, providerApiKey, hasDevToken);
+    const snapshot = _describeGoalCoachConfigSnapshot(hasDevToken, providerApiKey, providerEm);
     logIfEnabled('[goal-coach] config snapshot', {
       hasLlmConfig, providerName, renderCount: renderCountRef.current, ...snapshot,
     });

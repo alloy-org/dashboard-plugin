@@ -82,7 +82,7 @@ function _jevKeyHint(generativeProvider) {
 // Prompt: "break the settings popup render into local functions per section"
 // [Claude claude-4.7-opus] Task: convert AI provider section to JSX component
 // Prompt: "translate this project to render components with JSX instead"
-function AiProviderSection({ apiKey, apiKeyVisible, keyOnlyHint, linkParenthetical, note, onApiKeyChange, onProviderChange,
+function AiProviderSection({ apiKey, apiKeyVisible, hostKeyControl, keyOnlyHint, linkParenthetical, note, onApiKeyChange, onProviderChange,
     onToggleKeyVisibility, providerApiKeyUrl, providerName, selectedProvider }) {
   return (
     <div className="dashboard-settings-section section">
@@ -105,34 +105,38 @@ function AiProviderSection({ apiKey, apiKeyVisible, keyOnlyHint, linkParenthetic
           </select>
           {keyOnlyHint ? <p className="dashboard-settings-api-key-hint">{keyOnlyHint}</p> : null}
         </div>
-        <div className="config-line">
-          <div className="config-field-label">API Key</div>
-          <p className="dashboard-settings-api-key-hint">{note}</p>
-          <a
-            className="dashboard-settings-api-key-link"
-            href={providerApiKeyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >{`Retrieve your ${ providerName } API key (${ linkParenthetical }) \u2192`}</a>
-          <div className="dashboard-settings-api-key-input-row">
-            <input
-              className="dashboard-settings-api-key-input"
-              type={apiKeyVisible ? 'text' : 'password'}
-              value={apiKey}
-              onChange={e => onApiKeyChange(e.target.value)}
-              placeholder="Paste your API key here"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              className="dashboard-settings-api-key-toggle"
-              type="button"
-              onClick={onToggleKeyVisibility}
-              title={apiKeyVisible ? 'Hide API key' : 'Show API key'}
-              aria-label={apiKeyVisible ? 'Hide API key' : 'Show API key'}
-            >{apiKeyVisible ? '🙈' : '👁️'}</button>
+        {providerApiKeyUrl ? (
+          <div className="config-line">
+            <div className="config-field-label">API Key</div>
+            <p className="dashboard-settings-api-key-hint">{note}</p>
+            <a
+              className="dashboard-settings-api-key-link"
+              href={providerApiKeyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >{`Retrieve your ${ providerName } API key (${ linkParenthetical }) \u2192`}</a>
+            {hostKeyControl || (
+              <div className="dashboard-settings-api-key-input-row">
+                <input
+                  className="dashboard-settings-api-key-input"
+                  type={apiKeyVisible ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={e => onApiKeyChange(e.target.value)}
+                  placeholder="Paste your API key here"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  className="dashboard-settings-api-key-toggle"
+                  type="button"
+                  onClick={onToggleKeyVisibility}
+                  title={apiKeyVisible ? 'Hide API key' : 'Show API key'}
+                  aria-label={apiKeyVisible ? 'Hide API key' : 'Show API key'}
+                >{apiKeyVisible ? '🙈' : '👁️'}</button>
+              </div>
+            )}
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   );
@@ -276,12 +280,45 @@ function BuildVersionFooter() {
   );
 }
 
+// ----------------------------------------------------------------------------------------------
+// @desc A host prompt keeps both the replacement key and the previous value out of the iframe.
+// @param {object} props - Host bridge, provider bucket, availability and saved callback.
+// @returns {JSX.Element} Credential management for an installed dashboard.
+function HostKeyControl({ app, configured, onKeySaved, provider }) {
+  const [ pending, setPending ] = useState(false);
+  const [ error, setError ] = useState(false);
+  const configure = async () => {
+    setPending(true);
+    setError(false);
+    try {
+      const result = await app.configureProviderKey(provider);
+      if (result === true) onKeySaved(provider);
+      else if (result !== false) setError(true);
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="dashboard-settings-api-key-input-row">
+      <button className="dashboard-settings-key-button" disabled={pending} onClick={configure} type="button">
+        {configured ? "Replace saved key" : "Add API key"}
+      </button>
+      <span className="dashboard-settings-api-key-hint" role="status">
+        {error ? "Unable to save the key. Try again." : "Amplenote saves the key immediately when you confirm."}
+      </span>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------------------------------
 // @desc Looks up the stored API key for a given provider from configParams.
 // [Claude] Task: look up the stored API key for a given provider option from configParams
 // Prompt: "auto-populate the API key for that provider, if the user previously added it"
 // Date: 2026-04-04 | Model: claude-4.6-opus-high-thinking
 function _storedKeyForProvider(configParams, apiKeyProvider) {
+  if (Array.isArray(configParams?.configuredKeyProviders)) return "";
   if (!apiKeyProvider) return '';
   const settingKey = apiKeySettingFromKeyProvider(apiKeyProvider);
   return (settingKey && configParams?.[settingKey]) || '';
@@ -296,7 +333,7 @@ function _storedKeyForProvider(configParams, apiKeyProvider) {
 // Prompt: "create local render functions per section to clarify the settings popup structure"
 // [Claude claude-4.7-opus] Task: migrate DashboardSettingsPopup from createElement to JSX
 // Prompt: "translate this project to render components with JSX instead"
-export default function DashboardSettingsPopup({ app, configParams, onCancel, onOpenMemoryMeasurement, onSave, pluginNoteUUID,
+export default function DashboardSettingsPopup({ app, configParams, onCancel, onKeySaved, onOpenMemoryMeasurement, onSave, pluginNoteUUID,
     timeFormat: initialTimeFormat, weekFormat: initialWeekFormat }) {
   const [scrollTop] = useState(() => {
     if (typeof window === 'undefined') return 0;
@@ -380,6 +417,10 @@ export default function DashboardSettingsPopup({ app, configParams, onCancel, on
         <AiProviderSection
           apiKey={apiKey}
           apiKeyVisible={apiKeyVisible}
+          hostKeyControl={Array.isArray(configParams?.configuredKeyProviders) ? (
+            <HostKeyControl app={app} configured={configParams.configuredKeyProviders.includes(providerOption.apiKeyProvider)}
+              key={providerOption.apiKeyProvider} onKeySaved={onKeySaved} provider={providerOption.apiKeyProvider} />
+          ) : null}
           keyOnlyHint={keyOnlyHint}
           linkParenthetical={linkParenthetical}
           note={apiKeyLinkNote}

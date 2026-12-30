@@ -199,7 +199,7 @@ describe('Dashboard Plugin', () => {
       };
       await plugin.onEmbedCall(spyApp, "setSetting", "LLM Provider", "openai");
       expect(spyApp.setSetting).toHaveBeenCalledWith("LLM Provider", "openai");
-      for (const setting of [ "myKey", "debug_console" ]) {
+      for (const setting of [ "myKey", "OpenAI API Key", "Jev Access Token", "dashboard_api_key_health" ]) {
         expect(await plugin.onEmbedCall(spyApp, "setSetting", setting, "ignored")).toBeNull();
       }
       expect(spyApp.setSetting).toHaveBeenCalledTimes(1);

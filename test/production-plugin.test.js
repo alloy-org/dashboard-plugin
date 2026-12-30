@@ -72,6 +72,22 @@ test("the compiled host excludes evaluation and rejects unlisted actions", async
 });
 
 // ----------------------------------------------------------------------------------------------
+// @desc The web host inserts plugin HTML into its body, so the response header supplies the policy.
+test.each([
+  { rootId: "dashboard-root", view: "dashboard" },
+  { rootId: "idea-run-progress-root", runId: "sample", view: "ideaRunProgress" },
+  { projects: [], promptToken: "sample", rootId: "suggestion-reroll-root", view: "suggestionReroll" },
+])("the shipped $view renders without provider keys or a CSP meta tag", async ({ rootId, ...options }) => {
+  const plugin = runInNewContext(pluginCode, {});
+  const settings = { "Jev Access Token": "test-private-token", "OpenAI API Key": "test-private-key" };
+  const html = await plugin.renderEmbed({ context: {}, settings }, options);
+  const parsedDocument = new DOMParser().parseFromString(html, "text/html");
+  expect(parsedDocument.getElementById(rootId)).not.toBeNull();
+  expect(parsedDocument.querySelector('meta[http-equiv="Content-Security-Policy" i]')).toBeNull();
+  expect(html).not.toContain("test-private-");
+});
+
+// ----------------------------------------------------------------------------------------------
 // @desc Parse the embed document the shipped plugin actually produces, with the environment's real HTML parser, and
 //   confirm the payload elements, the root the client mounts into, and the loader that inflates them all survive.
 // [Claude claude-opus-5 (1M context)] Generated test for: inlining the client bundle into the embed document.

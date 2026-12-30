@@ -9,7 +9,7 @@ import PlanningWidget from 'planning';
 import AgendaWidget from 'agenda';
 import CalendarWidget from 'calendar';
 import { quarterFromDate } from 'constants/quarters';
-import { apiKeyBucketFromLlmProvider, apiKeyFromProvider, apiKeySettingFromKeyProvider, DASHBOARD_FOCUS, DEFAULT_DASHBOARD_COMPONENTS, SETTING_KEYS } from 'constants/settings';
+import { apiKeyBucketFromLlmProvider, apiKeySettingFromKeyProvider, DASHBOARD_FOCUS, DEFAULT_DASHBOARD_COMPONENTS, hasProviderKey, SETTING_KEYS } from 'constants/settings';
 import { reportPriorCrashIfAny, stampBreadcrumbSettled, writeRenderBreadcrumb } from "crash-breadcrumb";
 import { dashboardAdminToolsAvailability } from 'dashboard-admin-tools';
 import { DashboardLoadContext, useDashboardLoadTracker, useReportWidgetLoaded, useWidgetLoadedEvent } from 'dashboard-load-tracking';
@@ -43,7 +43,7 @@ import MoodWidget from 'mood';
 import NotePeekWidget from 'note-peek';
 import PeakHoursWidget from 'peak-hours';
 import ProposedAgendaWidget from 'dashboard/proposed-agenda/proposed-agenda';
-import { setPluginData, updatePluginSetting } from "plugin-data";
+import { pluginSettings, setPluginData, updatePluginSetting } from "plugin-data";
 import QuotesWidget from 'quotes';
 import QuickActionsWidget from 'quick-actions';
 import RecentNotesWidget from 'recent-notes';
@@ -389,11 +389,12 @@ async function saveSettings(app, dashboardSettingNoteRef, setConfigParams, onSet
     { apiKey, apiKeyProvider, backgroundImageUrl, backgroundMode, llmProvider, timeFormat, weekFormat }) {
   logIfEnabled('[dashboard] handleSettingsSave called with:', { llmProvider, apiKeyProvider, backgroundMode, backgroundImageUrl: backgroundImageUrl != null ? '(set)' : '(unchanged)', timeFormat, weekFormat });
   const providerSettingKey = apiKeySettingFromKeyProvider(apiKeyProvider || llmProvider);
+  const saveLocalKey = providerSettingKey && apiKey && !Array.isArray(pluginSettings().configuredKeyProviders);
   const saves = [
     app.setSetting(SETTING_KEYS.LLM_PROVIDER_MODEL, llmProvider),
     app.setSetting(SETTING_KEYS.BACKGROUND_IMAGE_URL, backgroundImageUrl || ''),
   ];
-  if (providerSettingKey && apiKey) {
+  if (saveLocalKey) {
     saves.push(app.setSetting(providerSettingKey, apiKey));
   }
   if (backgroundImageUrl && backgroundMode) {
@@ -409,13 +410,13 @@ async function saveSettings(app, dashboardSettingNoteRef, setConfigParams, onSet
     logIfEnabled('[dashboard] settings save FAILED:', err);
   }
   updatePluginSetting(SETTING_KEYS.LLM_PROVIDER_MODEL, llmProvider);
-  if (providerSettingKey) updatePluginSetting(providerSettingKey, apiKey);
+  if (saveLocalKey) updatePluginSetting(providerSettingKey, apiKey);
   const configUpdate = {
     [SETTING_KEYS.LLM_PROVIDER_MODEL]: llmProvider,
     [SETTING_KEYS.BACKGROUND_IMAGE_URL]: backgroundImageUrl || '',
     [SETTING_KEYS.BACKGROUND_IMAGE_MODE]: backgroundImageUrl ? (backgroundMode || 'cover') : '',
   };
-  if (providerSettingKey) configUpdate[providerSettingKey] = apiKey;
+  if (saveLocalKey) configUpdate[providerSettingKey] = apiKey;
   setConfigParams(prev => ({ ...prev, ...configUpdate }));
   if (timeFormat) setTimeFormat(timeFormat);
   if (weekFormat) setWeekFormat(weekFormat);
@@ -705,8 +706,7 @@ export default function DashboardApp({ app, initPromise }) {
     if (!CellComponent || !registryEntry) return null;
     const providerEm = configParams?.[SETTING_KEYS.LLM_PROVIDER_MODEL];
     const apiKeyBucket = apiKeyBucketFromLlmProvider(providerEm);
-    const providerSettingKey = apiKeyBucket ? apiKeyFromProvider(apiKeyBucket) : null;
-    const providerApiKey = providerSettingKey ? (configParams?.[providerSettingKey] || '') : '';
+    const providerApiKey = hasProviderKey(configParams, apiKeyBucket);
     const providerEmForWidgets = apiKeyBucket || providerEm || null;
     const config = { gridHeightSize: 1, gridWidthSize: registryEntry.defaultGridWidthSize || 1, settings: {}, widgetId };
     return (
@@ -808,6 +808,11 @@ export default function DashboardApp({ app, initPromise }) {
             app={app}
             configParams={configParams}
             onCancel={handleSettingsClosed}
+            onKeySaved={provider => {
+              const configuredKeyProviders = [ ...new Set([ ...pluginSettings().configuredKeyProviders, provider ]) ];
+              updatePluginSetting("configuredKeyProviders", configuredKeyProviders);
+              setConfigParams(previous => ({ ...previous, configuredKeyProviders }));
+            }}
             onOpenMemoryMeasurement={memoryMeasurementEnabled ? () => setFocusState(DASHBOARD_FOCUS.MEMORY_MEASUREMENT) : null}
             onSave={handleSettingsSave}
             pluginNoteUUID={pluginNoteUUID}
@@ -868,8 +873,7 @@ export default function DashboardApp({ app, initPromise }) {
               if (!CellComponent) return null;
               const providerEm = configParams?.[SETTING_KEYS.LLM_PROVIDER_MODEL];
               const apiKeyBucket = apiKeyBucketFromLlmProvider(providerEm);
-              const providerSettingKey = apiKeyBucket ? apiKeyFromProvider(apiKeyBucket) : null;
-              const providerApiKey = providerSettingKey ? (configParams?.[providerSettingKey] || '') : '';
+              const providerApiKey = hasProviderKey(configParams, apiKeyBucket);
               const providerEmForWidgets = apiKeyBucket || providerEm || null;
               const renderedConfig = widgetConfigForFocus(config, expandedWidgetId);
               return (

@@ -203,7 +203,8 @@
     }
   }
 
-  .dashboard-settings-debug-button {
+  .dashboard-settings-debug-button,
+  .dashboard-settings-key-button {
     align-self: flex-start;
     background: $color-bg-page;
     border: 1px solid $color-border;
@@ -216,6 +217,17 @@
 
     &:hover {
       background: $color-bg-page-hover;
+    }
+  }
+
+  .dashboard-settings-key-button {
+    align-self: center;
+    flex-shrink: 0;
+    margin-top: 0;
+
+    &:disabled {
+      cursor: progress;
+      opacity: 0.6;
     }
   }
 }
