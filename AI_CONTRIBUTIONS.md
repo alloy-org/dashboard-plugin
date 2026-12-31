@@ -5,6 +5,14 @@ repository, FROM NEWEST TO OLDEST, per the standards defined in `CLAUDE.md`.
 
 ---
 
+## 2026-12-31 — Remove the iOS slider shadow from the quarter timeline bars
+
+**Model** Claude Opus 5.6
+
+- `lib/dashboard/styles/plan-wizard.scss` clears `box-shadow` on the invisible range thumbs over each focus window bar. iOS WebKit gives slider thumbs a default shadow, which outlined them as separate end caps on iPad.
+
+---
+
 ## 2026-12-26 — Keep widget settings popups on screen in the right column
 
 **Model** Claude Opus 5.5

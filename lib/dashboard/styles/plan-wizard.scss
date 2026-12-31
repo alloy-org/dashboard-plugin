@@ -2386,6 +2386,7 @@ $pace-slice-other-color: #e87ba4;
         appearance: none;
         background: transparent;
         border: 0;
+        box-shadow: none; // iOS WebKit's default thumb shadow outlines this invisible thumb over the bar
         height: 28px;
         width: 18px;
       }
